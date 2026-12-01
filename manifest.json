@@ -6,7 +6,7 @@
     {
       "id": "streamstack.iptv",
       "title": "电视直播",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "requiredVersion": "0.0.7",
       "description": "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。",
       "author": "StreamStack",

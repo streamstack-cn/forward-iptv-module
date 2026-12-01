@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.0.0",
+  version: "2.0.1",
   requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -222,17 +222,15 @@ function base64UrlDecode(b64) {
 }
 
 function encodeLink(prefix, obj) {
-  return prefix + "://" + base64UrlEncode(JSON.stringify(obj));
+  return prefix + ":" + base64UrlEncode(JSON.stringify(obj));
 }
 
 function decodeLink(link) {
   var s = String(link || "");
-  var idx = s.indexOf("://");
-  if (idx === -1) return null;
-  var prefix = s.substring(0, idx);
-  var body = s.substring(idx + 3);
+  var m = s.match(/^(r2h-(?:detail|stream)):(?:\/*)?([A-Za-z0-9\-_]+)$/);
+  if (!m) return null;
   try {
-    return { prefix: prefix, data: JSON.parse(base64UrlDecode(body)) };
+    return { prefix: m[1], data: JSON.parse(base64UrlDecode(m[2])) };
   } catch (e) {
     return null;
   }
@@ -261,16 +259,14 @@ function resolveEndpoints(rawInput) {
       base: origin,
       m3uUrl: raw,
       epgNowUrl: origin + "/http/127.0.0.1:8080/epg_now.json",
-      epgChPrefix: origin + "/http/127.0.0.1:8080/epg_ch/",
-      epgXmlUrl: origin + "/epg.xml"
+      epgChPrefix: origin + "/http/127.0.0.1:8080/epg_ch/"
     };
   }
   return {
     base: raw,
     m3uUrl: raw + "/playlist.m3u",
     epgNowUrl: raw + "/http/127.0.0.1:8080/epg_now.json",
-    epgChPrefix: raw + "/http/127.0.0.1:8080/epg_ch/",
-    epgXmlUrl: raw + "/epg.xml"
+    epgChPrefix: raw + "/http/127.0.0.1:8080/epg_ch/"
   };
 }
 
@@ -494,11 +490,12 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1])
     : (channel.catchupDays > 0 ? channel.catchupDays + "天回看" : "LIVE");
 
-  var detailPayload = {
+  var detailLink = encodeLink("r2h-detail", {
     k: channel.key,
     t: channel.title,
     g: channel.group,
     u: channel.url,
+    l: channel.logo,
     c: channel.card,
     cu: channel.catchupTpl,
     cd: channel.catchupDays,
@@ -506,10 +503,11 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     s: endpoints.base,
     cw: catchupWindow,
     pm: playerMode
-  };
+  });
 
+  // id 与 link 保持统一自编码标识，确保 Rex 无论传 link 还是 id 均可零延迟解析播放流
   var item = {
-    id: channel.key,
+    id: detailLink,
     type: "url",
     mediaType: "tv",
     title: channel.title,
@@ -522,7 +520,7 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     durationText: badgeText,
     description: subtitle,
     videoUrl: channel.url,
-    link: encodeLink("r2h-detail", detailPayload),
+    link: detailLink,
     actions: [
       {
         id: "togglePin",
@@ -691,19 +689,23 @@ async function loadDetail(link) {
   var curProgTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
 
   var episodes = [];
+  var epStreamMap = {};
   var epNo = 1;
 
-  // 第 1 集：固定为实时直播，保证点击详情页主播放按钮直接秒开直播流
-  var liveEpLink = encodeLink("r2h-stream", {
+  // 第 1 集：固定为实时直播
+  var liveEpMeta = {
     n: d.t + " · 实时直播",
-    d: d.g + " · 专网极速直连",
+    d: curProgTitle ? "正在直播：" + curProgTitle : (d.g + " · 专网极速直连"),
     u: d.u,
     pm: playerMode
-  });
-  var liveEp = applyPlayerMode({
-    id: d.k + ":live",
+  };
+  var liveEpLink = encodeLink("r2h-stream", liveEpMeta);
+  epStreamMap[String(epNo)] = liveEpMeta;
+  episodes.push(applyPlayerMode({
+    id: liveEpLink,
     type: "url",
     mediaType: "tv",
+    season: 1,
     episode: epNo++,
     title: curProgTitle ? "🔴 实时直播 · " + curProgTitle : "🔴 实时直播 · " + d.t,
     subtitle: liveInfo.current ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) : "实时高清信号",
@@ -713,25 +715,32 @@ async function loadDetail(link) {
     coverRatio: 1.78,
     videoUrl: d.u,
     link: liveEpLink
-  }, playerMode);
-  episodes.push(liveEp);
+  }, playerMode));
 
   // 若该频道支持回看，生成「正在播出从头看 + 历史已播节目倒序时间轴」
   if (d.cd > 0 && d.cu && progs.length > 0) {
     var maxHours = Math.min(Number(d.cd) * 24, Number(d.cw) || 48);
     var cutoffMs = nowMs - maxHours * 3600 * 1000;
 
-    // 若当前节目已开播满 3 分钟，提供「从头回看本档节目」快捷入口
     if (liveInfo.current) {
       var curStartMs = parseCnTimeMs(liveInfo.current[0]);
       var curStopMs = parseCnTimeMs(liveInfo.current[1]);
       if (nowMs - curStartMs >= 180 * 1000) {
         var restartUrl = buildCatchupUrl(d.cu, liveInfo.current[0], liveInfo.current[1]);
         var durSecCur = Math.max(60, Math.round((curStopMs - curStartMs) / 1000));
+        var restartMeta = {
+          n: d.t + " · 从头回看",
+          d: curProgTitle + " (" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + ")",
+          u: restartUrl,
+          pm: playerMode
+        };
+        var restartLink = encodeLink("r2h-stream", restartMeta);
+        epStreamMap[String(epNo)] = restartMeta;
         episodes.push(applyPlayerMode({
-          id: d.k + ":cu:" + liveInfo.current[0] + "-" + liveInfo.current[1],
+          id: restartLink,
           type: "url",
           mediaType: "tv",
+          season: 1,
           episode: epNo++,
           title: "⏪ 从头回看 · " + curProgTitle,
           subtitle: "今日 " + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]),
@@ -741,17 +750,11 @@ async function loadDetail(link) {
           backdropPath: d.c,
           coverRatio: 1.78,
           videoUrl: restartUrl,
-          link: encodeLink("r2h-stream", {
-            n: d.t + " · 从头回看",
-            d: curProgTitle,
-            u: restartUrl,
-            pm: playerMode
-          })
+          link: restartLink
         }, playerMode));
       }
     }
 
-    // 倒序遍历已结束的节目（最新播完的排在最前面，无需翻页寻找）
     for (var i = progs.length - 1; i >= 0; i--) {
       var p = progs[i];
       if (p[1] > nowStr) continue;
@@ -759,16 +762,25 @@ async function loadDetail(link) {
       var etMs = parseCnTimeMs(p[1]);
       if (etMs < cutoffMs) break;
       var durSec = Math.round((etMs - stMs) / 1000);
-      if (durSec < 180) continue; // 过滤不足 3 分钟的过渡垫片
+      if (durSec < 180) continue;
 
       var pTitle = cleanProgramTitle(p[2]);
       var cuUrl = buildCatchupUrl(d.cu, p[0], p[1]);
       var timePrefix = formatDayPrefix(p[0], nowParts.ymd, yesterdayYmd);
+      var cuMeta = {
+        n: d.t + " · 节目回看",
+        d: timePrefix + " · " + pTitle,
+        u: cuUrl,
+        pm: playerMode
+      };
+      var cuLink = encodeLink("r2h-stream", cuMeta);
+      epStreamMap[String(epNo)] = cuMeta;
 
       episodes.push(applyPlayerMode({
-        id: d.k + ":cu:" + p[0] + "-" + p[1],
+        id: cuLink,
         type: "url",
         mediaType: "tv",
+        season: 1,
         episode: epNo++,
         title: timePrefix + " · " + pTitle,
         subtitle: hhmm(p[0]) + " - " + hhmm(p[1]),
@@ -778,19 +790,23 @@ async function loadDetail(link) {
         backdropPath: d.c,
         coverRatio: 1.78,
         videoUrl: cuUrl,
-        link: encodeLink("r2h-stream", {
-          n: d.t + " · 回看",
-          d: timePrefix + " " + pTitle,
-          u: cuUrl,
-          pm: playerMode
-        })
+        link: cuLink
       }, playerMode));
 
       if (episodes.length >= 120) break;
     }
   }
 
-  // 构建精炼优雅的详情预告文案
+  // 缓存当前打开详情页的分集流索引，彻底防住客户端因自动匹配 TMDB 词条覆盖 link/id 导致找不到流
+  var detailRecord = {
+    ts: nowMs,
+    title: d.t,
+    live: liveEpMeta,
+    eps: epStreamMap
+  };
+  Widget.storage.set("active_eps:" + normalizeKey(d.t), detailRecord);
+  Widget.storage.set("active_eps_latest", detailRecord);
+
   var descLines = [];
   if (liveInfo.current) {
     descLines.push("正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
@@ -818,7 +834,6 @@ async function loadDetail(link) {
     ? "专网极速直连 · 支持过去 " + d.cd + " 天节目免密点播回看（下方选集按时间倒序排列）"
     : "专网极速直连 · 实时高清直播频道");
 
-  // 从本地缓存零网络开销读取同组关联频道，方便详情页底部快速换台
   var related = [];
   var m3uCached = Widget.storage.get("cache:m3u_v2");
   var epgCached = Widget.storage.get("cache:epg_now_v2");
@@ -843,15 +858,15 @@ async function loadDetail(link) {
     : d.g + " · 实时高清直播";
 
   var detailItem = {
-    id: d.k,
+    id: link,
     type: "url",
     mediaType: "tv",
     title: d.t,
     subtitle: subtitleStr,
     description: descLines.join("\n"),
     coverUrl: d.c,
-    posterPath: d.c,
-    detailPoster: d.c,
+    posterPath: d.l || d.c,
+    detailPoster: d.l || d.c,
     backdropPath: d.c,
     backdropPaths: d.c ? [d.c] : [],
     coverRatio: 1.78,
@@ -866,38 +881,84 @@ async function loadDetail(link) {
   return applyPlayerMode(detailItem, playerMode);
 }
 
+function toStreamResult(meta, fallbackPlayerMode) {
+  var pm = meta.pm || fallbackPlayerMode || "app";
+  var res = {
+    name: meta.n || "极速专线",
+    description: meta.d || "MPEG-TS 原画直连",
+    url: meta.u
+  };
+  if (pm === "app" || pm === "system") {
+    res.playerType = pm;
+  }
+  return [res];
+}
+
 async function loadResource(params) {
   params = params || {};
-  var parsed = decodeLink(params.link);
-  if (!parsed || !parsed.data || !parsed.data.u) {
-    throw new Error("未找到可播放的视频流地址");
+  var fallbackPm = params.playerMode || "app";
+  var epNumStr = String(Number(params.episode) || 1);
+
+  // 第 1 级：直接从 link 或 id 解码自包含流信息
+  var direct = decodeLink(params.link) || decodeLink(params.id);
+  if (direct && direct.data && direct.data.u) {
+    if (direct.prefix === "r2h-stream") {
+      return toStreamResult(direct.data, fallbackPm);
+    }
+    // 若传入的是父级详情 r2h-detail，优先匹配对应选集号
+    if (direct.prefix === "r2h-detail" && Number(epNumStr) > 1) {
+      var recByDetail = Widget.storage.get("active_eps:" + normalizeKey(direct.data.t));
+      if (recByDetail && recByDetail.eps && recByDetail.eps[epNumStr]) {
+        return toStreamResult(recByDetail.eps[epNumStr], direct.data.pm || fallbackPm);
+      }
+    }
+    return toStreamResult({
+      n: (direct.data.t || "电视") + " · 实时直播",
+      d: (direct.data.g || "IPTV") + " · 专网极速直连",
+      u: direct.data.u,
+      pm: direct.data.pm || fallbackPm
+    }, fallbackPm);
   }
 
-  var d = parsed.data;
-  var streamUrl = d.u;
-  var streamName = d.n || (d.t ? d.t + " · 实时直播" : "极速专线");
-  var streamDesc = d.d || ((d.g || "IPTV") + " · MPEG-TS 原画直连");
+  // 第 2 级：当客户端自动匹配到同名 TMDB 词条覆盖了 link/id 时，按 seriesName + episode 精准命中分集缓存
+  var sName = String(params.seriesName || params.title || "").trim();
+  if (sName) {
+    var normSName = normalizeKey(sName);
+    var rec = Widget.storage.get("active_eps:" + normSName);
+    if (!rec) {
+      var latest = Widget.storage.get("active_eps_latest");
+      if (latest && latest.title && (normSName.indexOf(normalizeKey(latest.title)) !== -1 || normalizeKey(latest.title).indexOf(normSName) !== -1)) {
+        rec = latest;
+      }
+    }
+    if (rec && rec.eps) {
+      var targetEp = rec.eps[epNumStr] || rec.live;
+      if (targetEp && targetEp.u) {
+        return toStreamResult(targetEp, fallbackPm);
+      }
+    }
 
-  // 兼容父级详情 link + 子集回看 id 的调用路径
-  var rawId = String(params.id || "");
-  var cuMatch = rawId.match(/:cu:(\d{14})-(\d{14})$/);
-  if (cuMatch && d.cu) {
-    streamUrl = buildCatchupUrl(d.cu, cuMatch[1], cuMatch[2]);
-    streamName = (d.t || "电视") + " · 节目回看";
-    streamDesc = hhmm(cuMatch[1]) + " - " + hhmm(cuMatch[2]) + (params.episodeName ? " · " + params.episodeName : "");
+    // 第 3 级：按频道名称在 M3U 列表中精确匹配（仅限真实电视频道，绝不干扰普通影视剧播放）
+    try {
+      var endpoints = resolveEndpoints(params.serverUrl);
+      var channels = await fetchChannels(endpoints, false);
+      for (var i = 0; i < channels.length; i++) {
+        var ch = channels[i];
+        if (normalizeKey(ch.title) === normSName || normalizeKey(ch.tvgName) === normSName) {
+          return toStreamResult({
+            n: ch.title + " · 实时直播",
+            d: ch.group + " · 专网极速直连",
+            u: ch.url,
+            pm: fallbackPm
+          }, fallbackPm);
+        }
+      }
+    } catch (e) {
+      // 忽略异常，安静返回空数组不打扰其他资源源
+    }
   }
 
-  var source = {
-    name: streamName,
-    description: streamDesc,
-    url: streamUrl
-  };
-
-  if (d.pm === "app" || d.pm === "system") {
-    source.playerType = d.pm;
-  }
-
-  return [source];
+  return [];
 }
 
 async function handleEditAction(params) {
@@ -915,20 +976,22 @@ async function handleEditAction(params) {
 }
 
 function handleItemAction(params) {
-  var itemId = String((params && params.itemId) || "");
-  if (!itemId) return { refresh: false };
+  var rawId = String((params && params.itemId) || "");
+  var parsed = decodeLink(rawId);
+  var pinKey = parsed && parsed.data && parsed.data.k ? parsed.data.k : rawId;
+  if (!pinKey) return { refresh: false };
 
   var list = Widget.storage.get("pinned_channels");
   if (!Array.isArray(list)) list = [];
 
-  var idx = list.indexOf(itemId);
+  var idx = list.indexOf(pinKey);
   if (idx !== -1) {
     list.splice(idx, 1);
     Widget.storage.set("pinned_channels", list);
     return { message: "已取消常用置顶", refresh: true };
   }
 
-  list.unshift(itemId);
+  list.unshift(pinKey);
   Widget.storage.set("pinned_channels", list);
   return { message: "已置顶到常用频道", refresh: true };
 }
