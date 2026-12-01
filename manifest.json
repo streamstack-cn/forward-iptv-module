@@ -1,0 +1,26 @@
+{
+  "title": "StreamStack 模块",
+  "description": "个人家庭媒体中心专属模块源（极速电视直播与时移回看）",
+  "icon": "https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/icon.png",
+  "widgets": [
+    {
+      "id": "streamstack.iptv",
+      "title": "电视直播",
+      "version": "2.0.0",
+      "requiredVersion": "0.0.7",
+      "description": "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。",
+      "author": "StreamStack",
+      "url": "https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.js",
+      "i18n": {
+        "en": {
+          "电视直播": "Live TV",
+          "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。": "High-speed Live TV & Catchup module with 16:9 native cards and live EPG guide."
+        },
+        "zh-Hant": {
+          "电视直播": "電視直播",
+          "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。": "專網極速電視直播與時移回看模組，採用 16:9 原生橫版卡片與即時節目導視。"
+        }
+      }
+    }
+  ]
+}

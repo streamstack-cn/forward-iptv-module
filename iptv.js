@@ -1,513 +1,934 @@
-WidgetMetadata = {
-  id: "forward.iptv.v11",
-  title: "IPTV 直播",
-  version: "1.0.13",
-  requiredVersion: "0.0.1",
+var WidgetMetadata = {
+  id: "streamstack.iptv",
+  title: "电视直播",
+  version: "2.0.0",
+  requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
-  description: "M3U 直播源，支持 HTTP/HTTPS 与 WebDAV 认证，附带 EPG 节目单。",
+  description: "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。",
   detailCacheDuration: 0,
+  continuousPlay: true,
+  i18n: {
+    en: {
+      "电视直播": "Live TV",
+      "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。": "High-speed Live TV & Catchup module with 16:9 native cards and live EPG guide.",
+      "精选热播": "Featured Live",
+      "频道列表": "Channels",
+      "搜索频道与节目": "Search TV & Guide",
+      "IPTV 服务地址": "IPTV Server URL",
+      "回看节目范围": "Catchup Window",
+      "解码内核": "Player Core",
+      "分类": "Category",
+      "刷新频道与节目单": "Refresh Channels & EPG"
+    },
+    "zh-Hant": {
+      "电视直播": "電視直播",
+      "精选热播": "精選熱播",
+      "频道列表": "頻道列表",
+      "搜索频道与节目": "搜尋頻道與節目",
+      "IPTV 服务地址": "IPTV 服務位址",
+      "回看节目范围": "回看節目範圍",
+      "解码内核": "解碼核心",
+      "分类": "分類",
+      "刷新频道与节目单": "重新整理頻道與節目單"
+    }
+  },
   globalParams: [
-    { name: "m3uUrl", title: "M3U 订阅链接", type: "input", value: "" },
-    { name: "username", title: "账号（选填）", type: "input", value: "" },
-    { name: "password", title: "密码（选填）", type: "input", value: "" },
-    { name: "epgUrl", title: "EPG 节目单链接", type: "input", value: "http://epg.112114.xyz/pp.xml" }
+    {
+      name: "serverUrl",
+      title: "IPTV 服务地址",
+      type: "input",
+      value: "http://192.168.0.118:4555",
+      description: "填写 rtp2httpd 服务根地址或 M3U 订阅链接",
+      placeholders: [
+        { title: "群晖 IPTV 专线 (118)", value: "http://192.168.0.118:4555" },
+        { title: "群晖 2.5G 线路 (119)", value: "http://192.168.0.119:4555" }
+      ]
+    },
+    {
+      name: "catchupWindow",
+      title: "回看节目范围",
+      type: "enumeration",
+      value: "48",
+      enumOptions: [
+        { title: "最近 48 小时（精选清爽）", value: "48" },
+        { title: "最近 72 小时（3 天）", value: "72" },
+        { title: "全部可用天数（最长 7 天）", value: "168" }
+      ]
+    },
+    {
+      name: "playerMode",
+      title: "解码内核",
+      type: "enumeration",
+      value: "app",
+      enumOptions: [
+        { title: "Rex 内置内核（秒开 TS 流推荐）", value: "app" },
+        { title: "系统播放器", value: "system" },
+        { title: "自动选择", value: "auto" }
+      ]
+    }
   ],
   modules: [
     {
       id: "loadResource",
-      title: "直播流",
+      title: "直播与回看流",
       functionName: "loadResource",
       type: "stream",
       cacheDuration: 0,
       params: []
     },
     {
-      id: "loadList",
-      title: "全部频道",
-      functionName: "loadList",
-      cacheDuration: 0,
+      id: "featured",
+      title: "精选热播",
+      subtitle: "常用置顶 · 4K · 核心央卫视",
+      functionName: "loadFeatured",
+      cacheDuration: 60,
+      editActions: [
+        { id: "refreshCache", title: "刷新频道与节目单", functionName: "handleEditAction" }
+      ],
       params: []
+    },
+    {
+      id: "channels",
+      title: "频道列表",
+      subtitle: "按频道分组浏览直播与回看",
+      functionName: "loadChannels",
+      cacheDuration: 60,
+      editActions: [
+        { id: "refreshCache", title: "刷新频道与节目单", functionName: "handleEditAction" }
+      ],
+      params: [
+        {
+          name: "category",
+          title: "分类",
+          type: "enumeration",
+          value: "all",
+          enumOptions: [
+            { title: "全部频道", value: "all" },
+            { title: "常用置顶", value: "pinned" },
+            { title: "4K 超高清", value: "4K超高清" },
+            { title: "央视", value: "央视" },
+            { title: "浙江 · 温州", value: "浙江" },
+            { title: "全国卫视", value: "卫视" },
+            { title: "数字精选", value: "数字精选" }
+          ]
+        }
+      ]
     }
   ],
   search: {
-    title: "搜索频道",
+    id: "search",
+    title: "搜索频道与节目",
     functionName: "searchChannels",
-    params: [{ name: "keyword", title: "关键词", type: "input" }]
+    params: [
+      {
+        name: "keyword",
+        title: "关键词",
+        type: "input",
+        placeholders: [
+          { title: "搜频道或当前节目", value: "4K" }
+        ]
+      }
+    ]
   }
 };
 
-var m3uCache = { key: "", data: [] };
-var epgCache = { url: "", xml: "", channelMap: null };
+var DEFAULT_SERVER = "http://192.168.0.118:4555";
+var M3U_TTL_MS = 5 * 60 * 1000;
+var EPG_TTL_MS = 10 * 60 * 1000;
+var B64_TABLE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+var FEATURED_NAMES = {
+  "CCTV-4K": 1,
+  "浙江卫视4K": 2,
+  "湖南卫视4K": 3,
+  "东方卫视4K": 4,
+  "江苏卫视4K": 5,
+  "北京卫视4K": 6,
+  "广东卫视4K": 7,
+  "CCTV16奥林匹克4K": 8,
+  "CCTV1综合": 9,
+  "CCTV3综艺": 10,
+  "CCTV4中文国际": 11,
+  "CCTV5体育": 12,
+  "CCTV5+体育赛事": 13,
+  "CCTV6电影": 14,
+  "CCTV8电视剧": 15,
+  "CCTV13新闻": 16,
+  "温州新闻综合": 17,
+  "温州经济科技": 18,
+  "温州都市生活": 19,
+  "浙江卫视": 20,
+  "湖南卫视": 21,
+  "东方卫视": 22,
+  "江苏卫视": 23,
+  "凤凰中文": 24,
+  "凤凰资讯": 25
+};
+
+function utf8ToBytes(str) {
+  var encoded = encodeURIComponent(String(str || ""));
+  var bytes = [];
+  for (var i = 0; i < encoded.length; i++) {
+    if (encoded.charAt(i) === "%") {
+      bytes.push(parseInt(encoded.substring(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      bytes.push(encoded.charCodeAt(i));
+    }
+  }
+  return bytes;
+}
+
+function bytesToUtf8(bytes) {
+  var hex = [];
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i];
+    hex.push("%" + (b < 16 ? "0" : "") + b.toString(16));
+  }
+  return decodeURIComponent(hex.join(""));
+}
+
+function base64UrlEncode(str) {
+  var bytes = utf8ToBytes(str);
+  var out = "";
+  for (var i = 0; i < bytes.length; i += 3) {
+    var b1 = bytes[i];
+    var b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    var b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    var trip = (b1 << 16) | (b2 << 8) | b3;
+    out += B64_TABLE.charAt((trip >> 18) & 63);
+    out += B64_TABLE.charAt((trip >> 12) & 63);
+    if (i + 1 < bytes.length) out += B64_TABLE.charAt((trip >> 6) & 63);
+    if (i + 2 < bytes.length) out += B64_TABLE.charAt(trip & 63);
+  }
+  return out;
+}
+
+function base64UrlDecode(b64) {
+  var clean = String(b64 || "").replace(/[^A-Za-z0-9\-_]/g, "");
+  var bytes = [];
+  for (var i = 0; i < clean.length; i += 4) {
+    var c1 = B64_TABLE.indexOf(clean.charAt(i));
+    var c2 = i + 1 < clean.length ? B64_TABLE.indexOf(clean.charAt(i + 1)) : 0;
+    var c3 = i + 2 < clean.length ? B64_TABLE.indexOf(clean.charAt(i + 2)) : -1;
+    var c4 = i + 3 < clean.length ? B64_TABLE.indexOf(clean.charAt(i + 3)) : -1;
+    var trip = (c1 << 18) | (c2 << 12) | ((c3 > 0 ? c3 : 0) << 6) | (c4 > 0 ? c4 : 0);
+    bytes.push((trip >> 16) & 255);
+    if (c3 >= 0) bytes.push((trip >> 8) & 255);
+    if (c4 >= 0) bytes.push(trip & 255);
+  }
+  return bytesToUtf8(bytes);
+}
+
+function encodeLink(prefix, obj) {
+  return prefix + "://" + base64UrlEncode(JSON.stringify(obj));
+}
+
+function decodeLink(link) {
+  var s = String(link || "");
+  var idx = s.indexOf("://");
+  if (idx === -1) return null;
+  var prefix = s.substring(0, idx);
+  var body = s.substring(idx + 3);
+  try {
+    return { prefix: prefix, data: JSON.parse(base64UrlDecode(body)) };
+  } catch (e) {
+    return null;
+  }
+}
+
+function normalizeKey(str) {
+  return String(str || "")
+    .replace(/[\s\-_]+/g, "")
+    .toUpperCase();
+}
+
+function cleanProgramTitle(title) {
+  if (!title) return "";
+  return String(title)
+    .replace(/[-_]?\d{4}[-年]\d{1,2}[-月]\d{1,2}日?/g, "")
+    .trim();
+}
+
+function resolveEndpoints(rawInput) {
+  var raw = String(rawInput || DEFAULT_SERVER).trim().replace(/\/+$/, "");
+  if (!raw) raw = DEFAULT_SERVER;
+  if (/\.m3u8?(\?.*)?$/i.test(raw)) {
+    var m = raw.match(/^(https?:\/\/[^/]+)/i);
+    var origin = m ? m[1] : DEFAULT_SERVER;
+    return {
+      base: origin,
+      m3uUrl: raw,
+      epgNowUrl: origin + "/http/127.0.0.1:8080/epg_now.json",
+      epgChPrefix: origin + "/http/127.0.0.1:8080/epg_ch/",
+      epgXmlUrl: origin + "/epg.xml"
+    };
+  }
+  return {
+    base: raw,
+    m3uUrl: raw + "/playlist.m3u",
+    epgNowUrl: raw + "/http/127.0.0.1:8080/epg_now.json",
+    epgChPrefix: raw + "/http/127.0.0.1:8080/epg_ch/",
+    epgXmlUrl: raw + "/epg.xml"
+  };
+}
+
+function toWideCardUrl(logoUrl) {
+  var u = String(logoUrl || "");
+  if (!u) return "";
+  var marker = "/http/127.0.0.1:8080/";
+  var idx = u.indexOf(marker);
+  if (idx !== -1 && u.indexOf(marker + "cards/") === -1) {
+    return u.substring(0, idx + marker.length) + "cards/" + u.substring(idx + marker.length);
+  }
+  return u;
+}
+
+function getPinnedMap() {
+  var list = Widget.storage.get("pinned_channels");
+  var map = {};
+  if (Array.isArray(list)) {
+    for (var i = 0; i < list.length; i++) {
+      map[String(list[i])] = i + 1;
+    }
+  }
+  return map;
+}
 
 function parseM3U(content) {
   var lines = String(content || "").split(/\r?\n/);
   var channels = [];
-  var currentInfo = null;
+  var cur = null;
 
   for (var i = 0; i < lines.length; i++) {
-    var line = lines[i];
+    var line = lines[i].trim();
+    if (!line) continue;
     if (line.indexOf("#EXTINF:") === 0) {
-      var idMatch = line.match(/tvg-id="([^"]+)"/);
-      var nameMatch = line.match(/tvg-name="([^"]+)"/);
-      var logoMatch = line.match(/tvg-logo="([^"]+)"/);
-      var groupMatch = line.match(/group-title="([^"]+)"/);
-      var parts = line.split(",");
-      var title = parts[parts.length - 1].trim();
+      var idM = line.match(/tvg-id="([^"]*)"/);
+      var nameM = line.match(/tvg-name="([^"]*)"/);
+      var logoM = line.match(/tvg-logo="([^"]*)"/);
+      var groupM = line.match(/group-title="([^"]*)"/);
+      var daysM = line.match(/catchup-days="([^"]*)"/);
+      var cuM = line.match(/catchup-source="([^"]*)"/);
+      var commaIdx = line.lastIndexOf(",");
+      var title = commaIdx !== -1 ? line.substring(commaIdx + 1).trim() : "";
+      var tvgName = nameM ? nameM[1] : "";
+      var tvgId = idM ? idM[1] : "";
+      var logo = logoM ? logoM[1] : "";
+      var cuDays = daysM ? Number(daysM[1]) || 0 : (cuM ? 7 : 0);
 
-      currentInfo = {
-        id: idMatch ? idMatch[1] : "",
-        name: nameMatch ? nameMatch[1] : "",
-        logo: logoMatch ? logoMatch[1] : "",
-        group: groupMatch ? groupMatch[1] : "未分类",
-        title: title || (nameMatch ? nameMatch[1] : "未知频道")
+      cur = {
+        key: "ch:" + (title || tvgName || tvgId || channels.length),
+        tvgId: tvgId,
+        tvgName: tvgName || title,
+        title: title || tvgName || "未命名频道",
+        group: groupM ? groupM[1] : "其他",
+        logo: logo,
+        card: toWideCardUrl(logo) || logo,
+        catchupDays: cuM ? cuDays : 0,
+        catchupTpl: cuM ? cuM[1] : "",
+        url: ""
       };
-      if (!currentInfo.name) currentInfo.name = currentInfo.title;
-    } else if (line.trim() !== "" && line.indexOf("#") !== 0) {
-      if (currentInfo) {
-        currentInfo.url = line.trim();
-        channels.push(currentInfo);
-        currentInfo = null;
-      }
+    } else if (line.charAt(0) !== "#" && cur) {
+      cur.url = line;
+      channels.push(cur);
+      cur = null;
     }
   }
   return channels;
 }
 
-var b64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-function btoa(input) {
-  var str = String(input);
-  var block;
-  var charCode;
-  var idx = 0;
-  var map = b64Chars;
-  var output = "";
-  for (; str.charAt(idx | 0) || ((map = "="), idx % 1); output += map.charAt(63 & (block >> (8 - (idx % 1) * 8)))) {
-    charCode = str.charCodeAt((idx += 3 / 4));
-    if (charCode > 255) throw new Error("btoa failed");
-    block = (block << 8) | charCode;
-  }
-  return output;
-}
-
-function getCacheKey(url, username, password) {
-  return String(url || "") + "|" + String(username || "") + "|" + String(password || "");
-}
-
-function normalizeName(name) {
-  return String(name || "")
-    .replace(/\s+/g, "")
-    .replace(/-/g, "")
-    .toUpperCase();
-}
-
-function cleanProgramName(title) {
-  if (!title) return "";
-  return title
-    .replace(/[-_]?\d{4}[-年]?\d{1,2}[-月]?\d{1,2}日?/g, "")
-    .replace(/[-_]?\d{4}[-]\d{1,4}/g, "")
-    .trim();
-}
-
-async function fetchM3UContent(url, username, password) {
-  if (!url) throw new Error("请先在模块设置中填写 M3U 订阅链接");
-  if (url.indexOf("file://") === 0 || (url.indexOf("/") === 0 && url.indexOf("http") !== 0)) {
-    throw new Error("M3U 仅支持 http(s):// 网络链接");
+async function fetchChannels(endpoints, forceRefresh) {
+  var cached = Widget.storage.get("cache:m3u_v2");
+  var now = Date.now();
+  if (!forceRefresh && cached && cached.m3uUrl === endpoints.m3uUrl && now - cached.ts < M3U_TTL_MS && Array.isArray(cached.items) && cached.items.length > 0) {
+    return cached.items;
   }
 
-  var requestUrl = url.replace(/ /g, "%20");
-  var headers = {};
-  if (username && password) {
-    headers.Authorization = "Basic " + btoa(username + ":" + password);
-  }
-
-  var res = await Widget.http.get(requestUrl, { allow_redirects: true, headers: headers });
-  var content = res.data;
-  if (content && content.indexOf("#EXTM3U") === -1 && content.indexOf("<html") !== -1) {
-    throw new Error("M3U 获取失败：返回的是网页而不是播放列表，请检查链接或账号密码");
-  }
-  return content;
-}
-
-async function getChannels(params, forceRefresh) {
-  params = params || {};
-  var key = getCacheKey(params.m3uUrl, params.username, params.password);
-  if (!forceRefresh && m3uCache.key === key && m3uCache.data.length > 0) {
-    return m3uCache.data;
-  }
-
-  var content = await fetchM3UContent(params.m3uUrl, params.username, params.password);
-  m3uCache.key = key;
-  m3uCache.data = parseM3U(content);
-  return m3uCache.data;
-}
-
-function makeChannelId(channel) {
-  if (channel.id) return "epg_" + channel.id;
-  return "url_" + encodeURIComponent(channel.url);
-}
-
-function encodeLink(data) {
-  return "ch:" + encodeURIComponent(JSON.stringify(data));
-}
-
-function decodeLink(link) {
-  if (!link) return null;
-  if (link.indexOf("ch:") === 0) {
-    try {
-      return JSON.parse(decodeURIComponent(link.substring(3)));
-    } catch (e) {
-      return null;
+  var res;
+  try {
+    res = await Widget.http.request({ url: endpoints.m3uUrl, method: "GET", timeout: 8 });
+  } catch (e) {
+    if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
+      return cached.items;
     }
+    throw new Error("无法连接 IPTV 服务 (" + endpoints.m3uUrl + ")，请确认设备处于家庭局域网内");
   }
-  return null;
+
+  var items = parseM3U(res.data);
+  if (items.length === 0) {
+    throw new Error("播放列表为空，请检查 IPTV 服务状态");
+  }
+
+  Widget.storage.set("cache:m3u_v2", {
+    ts: now,
+    m3uUrl: endpoints.m3uUrl,
+    items: items
+  });
+  return items;
 }
 
-function buildParamsFromData(data) {
-  return {
-    m3uUrl: data.u,
-    epgUrl: data.e,
-    username: data.usr,
-    password: data.pwd
-  };
-}
-
-function channelFromData(data) {
-  return {
-    id: data.id || "",
-    name: data.n || "",
-    title: data.t || data.n || "未知频道",
-    url: data.c || "",
-    logo: data.l || "",
-    group: data.g || "未分类"
-  };
-}
-
-async function resolveChannel(data, forceRefresh) {
-  var fallback = channelFromData(data);
-  if (!data.u) return fallback;
+async function fetchEpgNow(endpoints, forceRefresh) {
+  var cached = Widget.storage.get("cache:epg_now_v2");
+  var now = Date.now();
+  if (!forceRefresh && cached && cached.url === endpoints.epgNowUrl && now - cached.ts < EPG_TTL_MS && cached.data) {
+    return cached.data;
+  }
 
   try {
-    var params = buildParamsFromData(data);
-    var channels = await getChannels(params, forceRefresh);
-    for (var i = 0; i < channels.length; i++) {
-      var c = channels[i];
-      if (data.c && c.url === data.c) return c;
-      if (data.id && c.id === data.id) return c;
-      if (data.t && c.title === data.t) return c;
-      if (data.n && c.name === data.n) return c;
+    var res = await Widget.http.request({ url: endpoints.epgNowUrl, method: "GET", timeout: 6 });
+    var payload = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+    if (payload && payload.aliases && payload.today) {
+      Widget.storage.set("cache:epg_now_v2", {
+        ts: now,
+        url: endpoints.epgNowUrl,
+        data: payload
+      });
+      return payload;
     }
   } catch (e) {
-    console.error("[resolveChannel]", e.message || e);
+    if (cached && cached.data) return cached.data;
   }
-  return fallback;
+  return { aliases: {}, today: {} };
 }
 
-function buildChannelItem(channel, params) {
-  var linkData = {
-    u: params.m3uUrl,
-    e: params.epgUrl,
-    usr: params.username,
-    pwd: params.password,
-    id: channel.id,
-    n: channel.name,
-    c: channel.url,
-    g: channel.group,
-    l: channel.logo,
-    t: channel.title
-  };
+function resolveEpgHash(channel, aliases) {
+  if (!aliases) return "";
+  var candidates = [
+    channel.tvgId,
+    channel.tvgName,
+    channel.title,
+    String(channel.title || "").replace(/(4K|超高清|高清)$/i, "")
+  ];
+  for (var i = 0; i < candidates.length; i++) {
+    var k = normalizeKey(candidates[i]);
+    if (k && aliases[k]) return aliases[k];
+  }
+  return "";
+}
 
+function getCnDateParts(offsetMs) {
+  var d = new Date(Date.now() + (offsetMs || 0));
+  var cn = new Date(d.getTime() + (d.getTimezoneOffset() + 480) * 60000);
+  function pad(n) {
+    return n < 10 ? "0" + n : "" + n;
+  }
+  var y = cn.getFullYear().toString();
+  var m = pad(cn.getMonth() + 1);
+  var day = pad(cn.getDate());
+  var hh = pad(cn.getHours());
+  var mm = pad(cn.getMinutes());
+  var ss = pad(cn.getSeconds());
   return {
-    id: makeChannelId(channel),
-    type: "url",
-    mediaType: "movie",
-    title: channel.title,
-    coverUrl: channel.logo,
-    posterPath: channel.logo,
-    description: channel.group,
-    link: encodeLink(linkData)
+    ymd: y + m + day,
+    full: y + m + day + hh + mm + ss
   };
 }
 
-function filterChannels(channels, keyword) {
-  var kw = String(keyword || "").trim().toLowerCase();
-  if (!kw) return channels;
-  return channels.filter(function(c) {
-    return (
-      String(c.title || "").toLowerCase().indexOf(kw) !== -1 ||
-      String(c.name || "").toLowerCase().indexOf(kw) !== -1 ||
-      String(c.group || "").toLowerCase().indexOf(kw) !== -1
-    );
+function parseCnTimeMs(str14) {
+  if (!str14 || str14.length < 14) return 0;
+  var y = Number(str14.substring(0, 4));
+  var m = Number(str14.substring(4, 6)) - 1;
+  var d = Number(str14.substring(6, 8));
+  var hh = Number(str14.substring(8, 10));
+  var mm = Number(str14.substring(10, 12));
+  var ss = Number(str14.substring(12, 14));
+  return Date.UTC(y, m, d, hh - 8, mm, ss);
+}
+
+function hhmm(str14) {
+  if (!str14 || str14.length < 12) return "";
+  return str14.substring(8, 10) + ":" + str14.substring(10, 12);
+}
+
+function findCurrentAndNext(progList, nowStr) {
+  if (!Array.isArray(progList) || progList.length === 0) {
+    return { current: null, next: null };
+  }
+  var current = null;
+  var next = null;
+  for (var i = 0; i < progList.length; i++) {
+    var p = progList[i];
+    if (nowStr >= p[0] && nowStr < p[1]) {
+      current = p;
+      if (i + 1 < progList.length) next = progList[i + 1];
+      break;
+    }
+    if (p[0] > nowStr) {
+      next = p;
+      break;
+    }
+  }
+  return { current: current, next: next };
+}
+
+function applyPlayerMode(item, playerMode) {
+  if (playerMode === "app" || playerMode === "system") {
+    item.playerType = playerMode;
+  }
+  return item;
+}
+
+function buildCatchupUrl(tpl, startStr, stopStr) {
+  return String(tpl || "")
+    .replace("${(b)yyyyMMddHHmmss}", startStr)
+    .replace("${(e)yyyyMMddHHmmss}", stopStr);
+}
+
+function buildChannelCard(channel, epgNow, params, pinnedMap) {
+  var endpoints = resolveEndpoints(params.serverUrl);
+  var playerMode = params.playerMode || "app";
+  var catchupWindow = String(params.catchupWindow || "48");
+  var nowStr = getCnDateParts(0).full;
+  var epgHash = resolveEpgHash(channel, epgNow.aliases);
+  var liveInfo = findCurrentAndNext(epgHash ? epgNow.today[epgHash] : null, nowStr);
+
+  var isPinned = Boolean(pinnedMap && pinnedMap[channel.key]);
+  var curTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
+  var subtitle = curTitle
+    ? "正在直播：" + curTitle
+    : (channel.catchupDays > 0 ? channel.group + " · 支持 " + channel.catchupDays + " 天回看" : channel.group + " · 实时高清直播");
+
+  var badgeText = liveInfo.current
+    ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1])
+    : (channel.catchupDays > 0 ? channel.catchupDays + "天回看" : "LIVE");
+
+  var detailPayload = {
+    k: channel.key,
+    t: channel.title,
+    g: channel.group,
+    u: channel.url,
+    c: channel.card,
+    cu: channel.catchupTpl,
+    cd: channel.catchupDays,
+    h: epgHash,
+    s: endpoints.base,
+    cw: catchupWindow,
+    pm: playerMode
+  };
+
+  var item = {
+    id: channel.key,
+    type: "url",
+    mediaType: "tv",
+    title: channel.title,
+    subtitle: subtitle,
+    coverUrl: channel.card,
+    backdropPath: channel.card,
+    posterPath: channel.card,
+    coverRatio: 1.78,
+    genreTitle: isPinned ? "常用 · " + channel.group : channel.group,
+    durationText: badgeText,
+    description: subtitle,
+    videoUrl: channel.url,
+    link: encodeLink("r2h-detail", detailPayload),
+    actions: [
+      {
+        id: "togglePin",
+        title: isPinned ? "取消常用置顶" : "置顶到常用频道",
+        functionName: "handleItemAction"
+      }
+    ]
+  };
+
+  return applyPlayerMode(item, playerMode);
+}
+
+async function loadFeatured(params) {
+  params = params || {};
+  var endpoints = resolveEndpoints(params.serverUrl);
+  var pair = await Promise.all([
+    fetchChannels(endpoints, false),
+    fetchEpgNow(endpoints, false)
+  ]);
+  var channels = pair[0];
+  var epgNow = pair[1];
+  var pinnedMap = getPinnedMap();
+
+  var selected = [];
+  for (var i = 0; i < channels.length; i++) {
+    var ch = channels[i];
+    if (pinnedMap[ch.key] || FEATURED_NAMES[ch.title]) {
+      selected.push(ch);
+    }
+  }
+
+  selected.sort(function(a, b) {
+    var pa = pinnedMap[a.key] || 9999;
+    var pb = pinnedMap[b.key] || 9999;
+    if (pa !== pb) return pa - pb;
+    var fa = FEATURED_NAMES[a.title] || 9999;
+    var fb = FEATURED_NAMES[b.title] || 9999;
+    return fa - fb;
+  });
+
+  return selected.map(function(c) {
+    return buildChannelCard(c, epgNow, params, pinnedMap);
   });
 }
 
-async function loadList(params) {
+async function loadChannels(params) {
   params = params || {};
-  var channels = await getChannels(params);
-  return channels.map(function(c) {
-    return buildChannelItem(c, params);
+  var endpoints = resolveEndpoints(params.serverUrl);
+  var pair = await Promise.all([
+    fetchChannels(endpoints, false),
+    fetchEpgNow(endpoints, false)
+  ]);
+  var channels = pair[0];
+  var epgNow = pair[1];
+  var pinnedMap = getPinnedMap();
+
+  var category = params.genreId || params.category || "all";
+  var filtered = [];
+
+  if (category === "pinned") {
+    for (var i = 0; i < channels.length; i++) {
+      if (pinnedMap[channels[i].key]) filtered.push(channels[i]);
+    }
+    filtered.sort(function(a, b) {
+      return (pinnedMap[a.key] || 9999) - (pinnedMap[b.key] || 9999);
+    });
+    if (filtered.length === 0) {
+      for (var f = 0; f < channels.length; f++) {
+        if (FEATURED_NAMES[channels[f].title]) filtered.push(channels[f]);
+      }
+      filtered.sort(function(a, b) {
+        return (FEATURED_NAMES[a.title] || 9999) - (FEATURED_NAMES[b.title] || 9999);
+      });
+    }
+  } else if (category === "all") {
+    var pinnedPart = [];
+    var normalPart = [];
+    for (var j = 0; j < channels.length; j++) {
+      if (pinnedMap[channels[j].key]) pinnedPart.push(channels[j]);
+      else normalPart.push(channels[j]);
+    }
+    pinnedPart.sort(function(a, b) {
+      return (pinnedMap[a.key] || 9999) - (pinnedMap[b.key] || 9999);
+    });
+    filtered = pinnedPart.concat(normalPart);
+  } else {
+    for (var k = 0; k < channels.length; k++) {
+      if (channels[k].group === category) filtered.push(channels[k]);
+    }
+  }
+
+  return filtered.map(function(c) {
+    return buildChannelCard(c, epgNow, params, pinnedMap);
   });
 }
 
 async function searchChannels(params) {
   params = params || {};
-  var channels = await getChannels(params);
-  return filterChannels(channels, params.keyword).map(function(c) {
-    return buildChannelItem(c, params);
-  });
-}
+  var kw = String(params.keyword || "").trim().toLowerCase();
+  if (!kw) return [];
 
-function formatTime(str) {
-  if (!str) return "";
-  return str.substring(8, 10) + ":" + str.substring(10, 12);
-}
+  var endpoints = resolveEndpoints(params.serverUrl);
+  var pair = await Promise.all([
+    fetchChannels(endpoints, false),
+    fetchEpgNow(endpoints, false)
+  ]);
+  var channels = pair[0];
+  var epgNow = pair[1];
+  var pinnedMap = getPinnedMap();
+  var nowStr = getCnDateParts(0).full;
 
-function getNowStr() {
-  var now = new Date();
-  var cnDate = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
-  function pad(n) {
-    return n < 10 ? "0" + n : "" + n;
-  }
-  return (
-    cnDate.getFullYear().toString() +
-    pad(cnDate.getMonth() + 1) +
-    pad(cnDate.getDate()) +
-    pad(cnDate.getHours()) +
-    pad(cnDate.getMinutes()) +
-    pad(cnDate.getSeconds())
-  );
-}
+  var matched = [];
+  for (var i = 0; i < channels.length; i++) {
+    var ch = channels[i];
+    var epgHash = resolveEpgHash(ch, epgNow.aliases);
+    var liveInfo = findCurrentAndNext(epgHash ? epgNow.today[epgHash] : null, nowStr);
+    var curProg = liveInfo.current ? String(liveInfo.current[2]).toLowerCase() : "";
 
-function parseEPGChannelMap(xml) {
-  var map = {};
-  var re = /<channel\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/channel>/g;
-  var match;
-  while ((match = re.exec(xml)) !== null) {
-    var id = match[1];
-    var inner = match[2];
-    var names = inner.match(/<display-name[^>]*>([^<]+)<\/display-name>/g);
-    if (!names) continue;
-    for (var i = 0; i < names.length; i++) {
-      var nameMatch = names[i].match(/>([^<]+)</);
-      if (nameMatch) map[normalizeName(nameMatch[1])] = id;
+    if (
+      ch.title.toLowerCase().indexOf(kw) !== -1 ||
+      ch.tvgName.toLowerCase().indexOf(kw) !== -1 ||
+      ch.group.toLowerCase().indexOf(kw) !== -1 ||
+      curProg.indexOf(kw) !== -1
+    ) {
+      matched.push(buildChannelCard(ch, epgNow, params, pinnedMap));
     }
-    map[normalizeName(id)] = id;
   }
-  return map;
+  return matched;
 }
 
-function resolveEPGChannelIds(channelId, channelName, channelTitle, channelMap) {
-  var ids = {};
-  function addId(id) {
-    if (id) ids[String(id)] = true;
-  }
-
-  addId(channelId);
-  addId(channelName);
-  addId(channelTitle);
-
-  if (channelMap) {
-    addId(channelMap[normalizeName(channelName)]);
-    addId(channelMap[normalizeName(channelTitle)]);
-    addId(channelMap[normalizeName(channelId)]);
-  }
-
-  var result = [];
-  for (var key in ids) {
-    if (ids[key]) result.push(key);
-  }
-  return result;
-}
-
-async function getEPGPrograms(epgUrl, channelId, channelName, channelTitle) {
-  if (!epgUrl) return { current: null, upcoming: [], past: [] };
-
+async function loadChannelPrograms(serverBase, epgHash) {
+  if (!serverBase || !epgHash) return [];
+  var url = serverBase.replace(/\/+$/, "") + "/http/127.0.0.1:8080/epg_ch/" + epgHash + ".json";
   try {
-    var xml = "";
-    var channelMap = null;
-    if (epgCache.url === epgUrl && epgCache.xml) {
-      xml = epgCache.xml;
-      channelMap = epgCache.channelMap;
-    } else {
-      var res = await Widget.http.get(epgUrl, { allow_redirects: true });
-      xml = res.data;
-      channelMap = parseEPGChannelMap(xml);
-      epgCache.url = epgUrl;
-      epgCache.xml = xml;
-      epgCache.channelMap = channelMap;
-    }
-
-    var targetIds = resolveEPGChannelIds(channelId, channelName, channelTitle, channelMap);
-    var idLookup = {};
-    for (var t = 0; t < targetIds.length; t++) {
-      idLookup[targetIds[t]] = true;
-    }
-
-    var regex = /<programme\s+([^>]+)>([\s\S]*?)<\/programme>/g;
-    var match;
-    var programs = [];
-    while ((match = regex.exec(xml)) !== null) {
-      var attrs = match[1];
-      var inner = match[2];
-      var channelMatch = attrs.match(/channel="([^"]+)"/);
-      if (!channelMatch || !idLookup[channelMatch[1]]) continue;
-
-      var startM = attrs.match(/start="([^"\s]+)/);
-      var stopM = attrs.match(/stop="([^"\s]+)/);
-      var titleM = inner.match(/<title[^>]*>([^<]+)<\/title>/);
-      if (startM && stopM && titleM) {
-        programs.push({ start: startM[1], stop: stopM[1], title: titleM[1] });
-      }
-    }
-
-    programs.sort(function(a, b) {
-      return a.start.localeCompare(b.start);
-    });
-
-    var nowStr = getNowStr();
-    var current = null;
-    var upcoming = [];
-    var past = [];
-
-    for (var i = 0; i < programs.length; i++) {
-      var p = programs[i];
-      if (nowStr >= p.start && nowStr <= p.stop) {
-        current = p;
-      } else if (p.start > nowStr) {
-        upcoming.push(p);
-      } else {
-        past.push(p);
-      }
-    }
-
-    return { current: current, upcoming: upcoming, past: past };
+    var res = await Widget.http.request({ url: url, method: "GET", timeout: 5 });
+    var list = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+    return Array.isArray(list) ? list : [];
   } catch (e) {
-    console.error("[getEPGPrograms]", e.message || e);
-    return { current: null, upcoming: [], past: [] };
+    return [];
   }
 }
 
-function getCurrentProgramTitle(epg) {
-  if (epg.current && epg.current.title) return epg.current.title;
-  if (epg.upcoming.length > 0 && epg.upcoming[0].title) return epg.upcoming[0].title;
-  return "暂无节目信息";
+function formatDayPrefix(startStr, todayYmd, yesterdayYmd) {
+  var ymd = startStr.substring(0, 8);
+  var hm = hhmm(startStr);
+  if (ymd === todayYmd) return "今日 " + hm;
+  if (ymd === yesterdayYmd) return "昨日 " + hm;
+  return startStr.substring(4, 6) + "-" + startStr.substring(6, 8) + " " + hm;
 }
 
-function formatEPGDescription(channelTitle, groupName, epg) {
-  if (!epg || (!epg.current && epg.upcoming.length === 0 && epg.past.length === 0)) {
-    return "今日暂无节目单数据";
+async function loadDetail(link) {
+  var parsed = decodeLink(link);
+  if (!parsed || parsed.prefix !== "r2h-detail" || !parsed.data || !parsed.data.u) {
+    throw new Error("无效的频道详情链接");
   }
 
-  var lines = [];
-  lines.push("【今日节目单】");
-  lines.push("");
+  var d = parsed.data;
+  var playerMode = d.pm || "app";
+  var progs = await loadChannelPrograms(d.s, d.h);
+  var nowParts = getCnDateParts(0);
+  var yesterdayYmd = getCnDateParts(-86400 * 1000).ymd;
+  var nowStr = nowParts.full;
+  var nowMs = Date.now();
 
-  if (epg.past && epg.past.length > 0) {
-    var pStart = Math.max(0, epg.past.length - 8);
-    for (var j = pStart; j < epg.past.length; j++) {
-      var p = epg.past[j];
-      lines.push(formatTime(p.start) + "  " + cleanProgramName(p.title) + "  [已播放]");
+  var liveInfo = findCurrentAndNext(progs, nowStr);
+  var curProgTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
+
+  var episodes = [];
+  var epNo = 1;
+
+  // 第 1 集：固定为实时直播，保证点击详情页主播放按钮直接秒开直播流
+  var liveEpLink = encodeLink("r2h-stream", {
+    n: d.t + " · 实时直播",
+    d: d.g + " · 专网极速直连",
+    u: d.u,
+    pm: playerMode
+  });
+  var liveEp = applyPlayerMode({
+    id: d.k + ":live",
+    type: "url",
+    mediaType: "tv",
+    episode: epNo++,
+    title: curProgTitle ? "🔴 实时直播 · " + curProgTitle : "🔴 实时直播 · " + d.t,
+    subtitle: liveInfo.current ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) : "实时高清信号",
+    durationText: "LIVE",
+    coverUrl: d.c,
+    backdropPath: d.c,
+    coverRatio: 1.78,
+    videoUrl: d.u,
+    link: liveEpLink
+  }, playerMode);
+  episodes.push(liveEp);
+
+  // 若该频道支持回看，生成「正在播出从头看 + 历史已播节目倒序时间轴」
+  if (d.cd > 0 && d.cu && progs.length > 0) {
+    var maxHours = Math.min(Number(d.cd) * 24, Number(d.cw) || 48);
+    var cutoffMs = nowMs - maxHours * 3600 * 1000;
+
+    // 若当前节目已开播满 3 分钟，提供「从头回看本档节目」快捷入口
+    if (liveInfo.current) {
+      var curStartMs = parseCnTimeMs(liveInfo.current[0]);
+      var curStopMs = parseCnTimeMs(liveInfo.current[1]);
+      if (nowMs - curStartMs >= 180 * 1000) {
+        var restartUrl = buildCatchupUrl(d.cu, liveInfo.current[0], liveInfo.current[1]);
+        var durSecCur = Math.max(60, Math.round((curStopMs - curStartMs) / 1000));
+        episodes.push(applyPlayerMode({
+          id: d.k + ":cu:" + liveInfo.current[0] + "-" + liveInfo.current[1],
+          type: "url",
+          mediaType: "tv",
+          episode: epNo++,
+          title: "⏪ 从头回看 · " + curProgTitle,
+          subtitle: "今日 " + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]),
+          duration: durSecCur,
+          durationText: Math.round(durSecCur / 60) + " 分钟",
+          coverUrl: d.c,
+          backdropPath: d.c,
+          coverRatio: 1.78,
+          videoUrl: restartUrl,
+          link: encodeLink("r2h-stream", {
+            n: d.t + " · 从头回看",
+            d: curProgTitle,
+            u: restartUrl,
+            pm: playerMode
+          })
+        }, playerMode));
+      }
+    }
+
+    // 倒序遍历已结束的节目（最新播完的排在最前面，无需翻页寻找）
+    for (var i = progs.length - 1; i >= 0; i--) {
+      var p = progs[i];
+      if (p[1] > nowStr) continue;
+      var stMs = parseCnTimeMs(p[0]);
+      var etMs = parseCnTimeMs(p[1]);
+      if (etMs < cutoffMs) break;
+      var durSec = Math.round((etMs - stMs) / 1000);
+      if (durSec < 180) continue; // 过滤不足 3 分钟的过渡垫片
+
+      var pTitle = cleanProgramTitle(p[2]);
+      var cuUrl = buildCatchupUrl(d.cu, p[0], p[1]);
+      var timePrefix = formatDayPrefix(p[0], nowParts.ymd, yesterdayYmd);
+
+      episodes.push(applyPlayerMode({
+        id: d.k + ":cu:" + p[0] + "-" + p[1],
+        type: "url",
+        mediaType: "tv",
+        episode: epNo++,
+        title: timePrefix + " · " + pTitle,
+        subtitle: hhmm(p[0]) + " - " + hhmm(p[1]),
+        duration: durSec,
+        durationText: Math.round(durSec / 60) + " 分钟",
+        coverUrl: d.c,
+        backdropPath: d.c,
+        coverRatio: 1.78,
+        videoUrl: cuUrl,
+        link: encodeLink("r2h-stream", {
+          n: d.t + " · 回看",
+          d: timePrefix + " " + pTitle,
+          u: cuUrl,
+          pm: playerMode
+        })
+      }, playerMode));
+
+      if (episodes.length >= 120) break;
     }
   }
 
-  if (epg.current) {
-    lines.push(formatTime(epg.current.start) + "  " + cleanProgramName(epg.current.title) + "  [正在直播] 👈");
+  // 构建精炼优雅的详情预告文案
+  var descLines = [];
+  if (liveInfo.current) {
+    descLines.push("正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
   } else {
-    lines.push("当前时段暂无匹配节目");
+    descLines.push("正在直播：" + d.t + " 实时高清信号");
   }
 
-  if (epg.upcoming && epg.upcoming.length > 0) {
-    var limit = Math.min(epg.upcoming.length, 12);
-    for (var i = 0; i < limit; i++) {
-      var u = epg.upcoming[i];
-      lines.push(formatTime(u.start) + "  " + cleanProgramName(u.title) + "  [未播]");
+  var upcoming = [];
+  for (var uIdx = 0; uIdx < progs.length; uIdx++) {
+    if (progs[uIdx][0] > nowStr) {
+      upcoming.push(progs[uIdx]);
+      if (upcoming.length >= 5) break;
+    }
+  }
+  if (upcoming.length > 0) {
+    descLines.push("");
+    descLines.push("即将播出：");
+    for (var k = 0; k < upcoming.length; k++) {
+      descLines.push("• " + hhmm(upcoming[k][0]) + "  " + cleanProgramTitle(upcoming[k][2]));
     }
   }
 
-  return lines.join("\n");
-}
+  descLines.push("");
+  descLines.push(d.cd > 0
+    ? "专网极速直连 · 支持过去 " + d.cd + " 天节目免密点播回看（下方选集按时间倒序排列）"
+    : "专网极速直连 · 实时高清直播频道");
 
-function buildDetailDescription(currentProgram, channelTitle, groupName, epg) {
-  var header = "【正在播放】\n" + cleanProgramName(currentProgram) + "\n\n";
-  return header + formatEPGDescription(channelTitle, groupName, epg);
+  // 从本地缓存零网络开销读取同组关联频道，方便详情页底部快速换台
+  var related = [];
+  var m3uCached = Widget.storage.get("cache:m3u_v2");
+  var epgCached = Widget.storage.get("cache:epg_now_v2");
+  if (m3uCached && Array.isArray(m3uCached.items)) {
+    var epgData = epgCached && epgCached.data ? epgCached.data : { aliases: {}, today: {} };
+    var pinnedMap = getPinnedMap();
+    for (var rIdx = 0; rIdx < m3uCached.items.length; rIdx++) {
+      var sibling = m3uCached.items[rIdx];
+      if (sibling.group === d.g && sibling.key !== d.k) {
+        related.push(buildChannelCard(sibling, epgData, {
+          serverUrl: d.s,
+          catchupWindow: d.cw,
+          playerMode: playerMode
+        }, pinnedMap));
+        if (related.length >= 16) break;
+      }
+    }
+  }
+
+  var subtitleStr = liveInfo.current
+    ? "正在直播：" + curProgTitle + (liveInfo.next ? " · 下一档 " + hhmm(liveInfo.next[0]) + " " + cleanProgramTitle(liveInfo.next[2]) : "")
+    : d.g + " · 实时高清直播";
+
+  var detailItem = {
+    id: d.k,
+    type: "url",
+    mediaType: "tv",
+    title: d.t,
+    subtitle: subtitleStr,
+    description: descLines.join("\n"),
+    coverUrl: d.c,
+    posterPath: d.c,
+    detailPoster: d.c,
+    backdropPath: d.c,
+    backdropPaths: d.c ? [d.c] : [],
+    coverRatio: 1.78,
+    genreTitle: d.cd > 0 ? d.g + " · " + d.cd + "天回看" : d.g + " · 实时直播",
+    genreItems: [{ id: d.g, title: d.g }],
+    videoUrl: d.u,
+    link: link,
+    episodeItems: episodes,
+    relatedItems: related
+  };
+
+  return applyPlayerMode(detailItem, playerMode);
 }
 
 async function loadResource(params) {
   params = params || {};
-  var data = decodeLink(params.link);
-  if (!data || !data.c) throw new Error("无法获取直播地址，请返回列表重新进入");
+  var parsed = decodeLink(params.link);
+  if (!parsed || !parsed.data || !parsed.data.u) {
+    throw new Error("未找到可播放的视频流地址");
+  }
 
-  var channel = await resolveChannel(data, false);
-  var streamUrl = channel.url || data.c;
-  if (!streamUrl) throw new Error("未找到该频道的直播地址");
+  var d = parsed.data;
+  var streamUrl = d.u;
+  var streamName = d.n || (d.t ? d.t + " · 实时直播" : "极速专线");
+  var streamDesc = d.d || ((d.g || "IPTV") + " · MPEG-TS 原画直连");
 
-  return [
-    {
-      name: channel.title || channel.name || "直播",
-      description: (channel.group || "直播") + " · 实时流",
-      url: streamUrl,
-      headers: {
-        "Connection": "close"
-      }
-    }
-  ];
+  // 兼容父级详情 link + 子集回看 id 的调用路径
+  var rawId = String(params.id || "");
+  var cuMatch = rawId.match(/:cu:(\d{14})-(\d{14})$/);
+  if (cuMatch && d.cu) {
+    streamUrl = buildCatchupUrl(d.cu, cuMatch[1], cuMatch[2]);
+    streamName = (d.t || "电视") + " · 节目回看";
+    streamDesc = hhmm(cuMatch[1]) + " - " + hhmm(cuMatch[2]) + (params.episodeName ? " · " + params.episodeName : "");
+  }
+
+  var source = {
+    name: streamName,
+    description: streamDesc,
+    url: streamUrl
+  };
+
+  if (d.pm === "app" || d.pm === "system") {
+    source.playerType = d.pm;
+  }
+
+  return [source];
 }
 
-async function loadDetail(link) {
-  var data = decodeLink(link);
-  if (!data || !data.c) return null;
+async function handleEditAction(params) {
+  Widget.storage.remove("cache:m3u_v2");
+  Widget.storage.remove("cache:epg_now_v2");
+  var endpoints = resolveEndpoints(params && params.serverUrl);
+  await Promise.all([
+    fetchChannels(endpoints, true),
+    fetchEpgNow(endpoints, true)
+  ]);
+  return {
+    message: "已重新同步最新频道列表与节目单",
+    refresh: true
+  };
+}
 
-  try {
-    var channel = await resolveChannel(data, false);
-    if (!channel.url) channel.url = data.c;
+function handleItemAction(params) {
+  var itemId = String((params && params.itemId) || "");
+  if (!itemId) return { refresh: false };
 
-    var epg = await getEPGPrograms(data.e, channel.id, channel.name, channel.title);
-    var currentProgram = "暂无节目信息";
-    if (epg && epg.current) currentProgram = cleanProgramName(epg.current.title);
+  var list = Widget.storage.get("pinned_channels");
+  if (!Array.isArray(list)) list = [];
 
-    var description = buildDetailDescription(currentProgram, channel.title || channel.name, channel.group, epg);
-
-    var params = buildParamsFromData(data);
-    var relatedItems = [];
-    try {
-      var channels = await getChannels(params, false);
-      for (var i = 0; i < channels.length; i++) {
-        var c = channels[i];
-        if (c.group !== channel.group) continue;
-        if (c.url === channel.url) continue;
-        relatedItems.push(buildChannelItem(c, params));
-        if (relatedItems.length >= 12) break;
-      }
-    } catch (e) {
-      relatedItems = [];
-    }
-
-    return {
-      id: makeChannelId(channel),
-      type: "url",
-      mediaType: "movie",
-      title: channel.title || channel.name,
-      link: link,
-      posterPath: channel.logo,
-      playerType: "system",
-      description: description,
-      genreTitle: currentProgram,
-      relatedItems: relatedItems
-    };
-  } catch (e) {
-    console.error("[loadDetail]", e.message || e);
-    var fallbackTitle = data.t || data.n || "直播";
-    return {
-      id: makeChannelId({ id: data.id, url: data.c }),
-      type: "url",
-      mediaType: "movie",
-      title: fallbackTitle,
-      link: link,
-      posterPath: data.l,
-      playerType: "system",
-      description: "正在播放：暂无节目信息\n\n查看节目单",
-      genreTitle: "未分类",
-      relatedItems: []
-    };
+  var idx = list.indexOf(itemId);
+  if (idx !== -1) {
+    list.splice(idx, 1);
+    Widget.storage.set("pinned_channels", list);
+    return { message: "已取消常用置顶", refresh: true };
   }
+
+  list.unshift(itemId);
+  Widget.storage.set("pinned_channels", list);
+  return { message: "已置顶到常用频道", refresh: true };
 }
