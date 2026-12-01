@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.1.0",
+  version: "2.2.0",
   requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -69,6 +69,14 @@ var WidgetMetadata = {
     }
   ],
   modules: [
+    {
+      id: "loadResource",
+      title: "直播与回看线路",
+      functionName: "loadResource",
+      type: "stream",
+      cacheDuration: 0,
+      params: []
+    },
     {
       id: "featured",
       title: "精选热播",
@@ -213,19 +221,31 @@ function base64UrlDecode(b64) {
   return bytesToUtf8(bytes);
 }
 
-function encodeDetailLink(obj) {
-  return "r2h-detail:" + base64UrlEncode(JSON.stringify(obj));
+function encodeToken(prefix, obj) {
+  return prefix + ":" + base64UrlEncode(JSON.stringify(obj));
 }
 
-function decodeDetailLink(link) {
-  var s = String(link || "");
-  var m = s.match(/^r2h-detail:(?:\/*)?([A-Za-z0-9\-_]+)$/);
+function decodeToken(raw) {
+  var s = String(raw || "");
+  var m = s.match(/r2h-(detail|stream):(?:\/*)?([A-Za-z0-9\-_]+)/);
   if (!m) return null;
   try {
-    return JSON.parse(base64UrlDecode(m[1]));
+    var data = JSON.parse(base64UrlDecode(m[2]));
+    if (!data || typeof data !== "object") return null;
+    return { kind: m[1], data: data };
   } catch (e) {
     return null;
   }
+}
+
+function encodeDetailLink(obj) {
+  return encodeToken("r2h-detail", obj);
+}
+
+function decodeDetailLink(link) {
+  var token = decodeToken(link);
+  if (!token || token.kind !== "detail" || !token.data || !token.data.u) return null;
+  return token.data;
 }
 
 function normalizeKey(str) {
@@ -660,40 +680,78 @@ function formatDayPrefix(startStr, todayYmd, yesterdayYmd) {
   return startStr.substring(4, 6) + "-" + startStr.substring(6, 8) + " " + hm;
 }
 
-async function loadDetail(link) {
-  var d = decodeDetailLink(link);
-  if (!d || !d.u) {
-    throw new Error("无效的频道详情链接");
-  }
+function streamMeta(url, name, playerMode, description) {
+  return {
+    u: url,
+    n: name || "直播",
+    d: description || "MPEG-TS",
+    pm: playerMode || "app"
+  };
+}
 
+function makeEpisode(meta, episodeNo, cover, fields) {
+  var item = {
+    id: encodeToken("r2h-stream", meta),
+    type: "url",
+    episode: episodeNo,
+    title: meta.n,
+    subtitle: fields.subtitle || "",
+    coverUrl: cover,
+    backdropPath: cover,
+    coverRatio: 1.78,
+    videoUrl: meta.u
+  };
+  if (fields.durationText) item.durationText = fields.durationText;
+  if (fields.duration) item.duration = fields.duration;
+  return applyPlayerMode(item, meta.pm);
+}
+
+function rememberEpisodes(detail, episodes) {
+  var eps = {};
+  for (var i = 0; i < episodes.length; i++) {
+    var token = decodeToken(episodes[i].id);
+    if (token && token.data && token.data.u) eps[String(episodes[i].episode)] = token.data;
+  }
+  var rec = { ts: Date.now(), title: detail.t || "", eps: eps };
+  if (detail.t) Widget.storage.set("active_eps:" + normalizeKey(detail.t), rec);
+  Widget.storage.set("active_eps_latest", rec);
+}
+
+function storedEpisode(title, episodeNo) {
+  var key = normalizeKey(title);
+  if (!key) return null;
+  var rec = Widget.storage.get("active_eps:" + key);
+  if (!rec || !rec.eps) {
+    var latest = Widget.storage.get("active_eps_latest");
+    if (latest && latest.eps && normalizeKey(latest.title) === key) rec = latest;
+  }
+  if (!rec || !rec.eps) return null;
+  return rec.eps[String(episodeNo)] || null;
+}
+
+async function buildPlayableEpisodes(d) {
   var playerMode = d.pm || "app";
   var progs = await loadChannelPrograms(d.s, d.h);
   var nowParts = getCnDateParts(0);
   var yesterdayYmd = getCnDateParts(-86400 * 1000).ymd;
   var nowStr = nowParts.full;
   var nowMs = Date.now();
-
   var liveInfo = findCurrentAndNext(progs, nowStr);
   var curProgTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
-
   var episodes = [];
   var epNo = 1;
+  var liveName = curProgTitle ? "实时直播 · " + curProgTitle : "实时直播 · " + d.t;
 
-  // 第 1 集：固定为实时直播（纯直链 videoUrl，不设子项 link，激活 Rex 原生 detail_handoff 播放通道）
-  episodes.push(applyPlayerMode({
-    id: d.k + ":live",
-    type: "url",
-    episode: epNo++,
-    title: curProgTitle ? "🔴 实时直播 · " + curProgTitle : "🔴 实时直播 · " + d.t,
-    subtitle: liveInfo.current ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) : "实时高清信号",
-    durationText: "LIVE",
-    coverUrl: d.c,
-    backdropPath: d.c,
-    coverRatio: 1.78,
-    videoUrl: d.u
-  }, playerMode));
+  episodes.push(makeEpisode(
+    streamMeta(d.u, liveName, playerMode, d.g ? d.g + " · 实时直播" : "实时直播"),
+    epNo++,
+    d.c,
+    {
+      subtitle: liveInfo.current ? hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) : "实时高清信号",
+      durationText: "LIVE"
+    }
+  ));
 
-  // 若该频道支持回看，生成「正在播出从头看 + 历史已播节目倒序时间轴」
   if (d.cd > 0 && d.cu && progs.length > 0) {
     var maxHours = Math.min(Number(d.cd) * 24, Number(d.cw) || 48);
     var cutoffMs = nowMs - maxHours * 3600 * 1000;
@@ -704,19 +762,16 @@ async function loadDetail(link) {
       if (nowMs - curStartMs >= 180 * 1000) {
         var restartUrl = buildCatchupUrl(d.cu, liveInfo.current[0], liveInfo.current[1]);
         var durSecCur = Math.max(60, Math.round((curStopMs - curStartMs) / 1000));
-        episodes.push(applyPlayerMode({
-          id: d.k + ":cu:" + liveInfo.current[0],
-          type: "url",
-          episode: epNo++,
-          title: "⏪ 从头回看 · " + curProgTitle,
-          subtitle: "今日 " + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]),
-          duration: durSecCur,
-          durationText: Math.round(durSecCur / 60) + " 分钟",
-          coverUrl: d.c,
-          backdropPath: d.c,
-          coverRatio: 1.78,
-          videoUrl: restartUrl
-        }, playerMode));
+        episodes.push(makeEpisode(
+          streamMeta(restartUrl, "从头回看 · " + curProgTitle, playerMode, "当前节目从头播放"),
+          epNo++,
+          d.c,
+          {
+            subtitle: "今日 " + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]),
+            duration: durSecCur,
+            durationText: Math.round(durSecCur / 60) + " 分钟"
+          }
+        ));
       }
     }
 
@@ -732,24 +787,56 @@ async function loadDetail(link) {
       var pTitle = cleanProgramTitle(p[2]);
       var cuUrl = buildCatchupUrl(d.cu, p[0], p[1]);
       var timePrefix = formatDayPrefix(p[0], nowParts.ymd, yesterdayYmd);
-
-      episodes.push(applyPlayerMode({
-        id: d.k + ":cu:" + p[0],
-        type: "url",
-        episode: epNo++,
-        title: timePrefix + " · " + pTitle,
-        subtitle: hhmm(p[0]) + " - " + hhmm(p[1]),
-        duration: durSec,
-        durationText: Math.round(durSec / 60) + " 分钟",
-        coverUrl: d.c,
-        backdropPath: d.c,
-        coverRatio: 1.78,
-        videoUrl: cuUrl
-      }, playerMode));
-
+      episodes.push(makeEpisode(
+        streamMeta(cuUrl, timePrefix + " · " + pTitle, playerMode, "节目回看"),
+        epNo++,
+        d.c,
+        {
+          subtitle: hhmm(p[0]) + " - " + hhmm(p[1]),
+          duration: durSec,
+          durationText: Math.round(durSec / 60) + " 分钟"
+        }
+      ));
       if (episodes.length >= 120) break;
     }
   }
+
+  return {
+    episodes: episodes,
+    progs: progs,
+    liveInfo: liveInfo,
+    curProgTitle: curProgTitle,
+    nowStr: nowStr,
+    playerMode: playerMode
+  };
+}
+
+async function loadDetail(link) {
+  var opened = decodeToken(link);
+  if (opened && opened.kind === "stream" && opened.data && opened.data.u) {
+    return applyPlayerMode({
+      id: String(link),
+      type: "url",
+      mediaType: "movie",
+      title: opened.data.n || "直播",
+      description: opened.data.d || "",
+      videoUrl: opened.data.u
+    }, opened.data.pm || "app");
+  }
+
+  var d = opened && opened.kind === "detail" ? opened.data : null;
+  if (!d || !d.u) {
+    throw new Error("无效的频道详情链接");
+  }
+
+  var built = await buildPlayableEpisodes(d);
+  var episodes = built.episodes;
+  var progs = built.progs;
+  var liveInfo = built.liveInfo;
+  var curProgTitle = built.curProgTitle;
+  var nowStr = built.nowStr;
+  var playerMode = built.playerMode;
+  rememberEpisodes(d, episodes);
 
   var descLines = [];
   if (liveInfo.current) {
@@ -769,7 +856,7 @@ async function loadDetail(link) {
     descLines.push("");
     descLines.push("即将播出：");
     for (var k = 0; k < upcoming.length; k++) {
-      descLines.push("• " + hhmm(upcoming[k][0]) + "  " + cleanProgramTitle(upcoming[k][2]));
+      descLines.push("- " + hhmm(upcoming[k][0]) + "  " + cleanProgramTitle(upcoming[k][2]));
     }
   }
 
@@ -829,6 +916,87 @@ async function loadDetail(link) {
   }
 
   return applyPlayerMode(detailItem, playerMode);
+}
+
+function toStreamResult(meta, fallbackMode) {
+  if (!meta || !/^https?:\/\//i.test(String(meta.u || ""))) return [];
+  var mode = meta.pm || fallbackMode || "";
+  var headers = { "X-Forward-Skip-Redirect-Probe": "1" };
+  var res = {
+    name: meta.n || "直播",
+    description: meta.d || "MPEG-TS",
+    url: meta.u,
+    customHeaders: headers,
+    headers: headers
+  };
+  if (mode === "app" || mode === "system") res.playerType = mode;
+  return [res];
+}
+
+function playerModeFrom(params) {
+  var mode = params && (params.playerMode || params.playerType);
+  return mode || "app";
+}
+
+async function loadResource(params) {
+  params = params || {};
+  var fallbackPm = playerModeFrom(params);
+  var episodeNo = Number(params.episode) || 0;
+
+  var fromId = decodeToken(params.id);
+  var fromLink = decodeToken(params.link);
+  var streamTok = fromId && fromId.kind === "stream" ? fromId : null;
+  if (!streamTok && fromLink && fromLink.kind === "stream") streamTok = fromLink;
+  if (streamTok && streamTok.data && streamTok.data.u) {
+    return toStreamResult(streamTok.data, fallbackPm);
+  }
+
+  var detailTok = fromLink && fromLink.kind === "detail" ? fromLink : null;
+  if (!detailTok && fromId && fromId.kind === "detail") detailTok = fromId;
+  if (detailTok && detailTok.data && detailTok.data.u) {
+    if (episodeNo > 1) {
+      var saved = storedEpisode(detailTok.data.t, episodeNo);
+      if (saved && saved.u) return toStreamResult(saved, detailTok.data.pm || fallbackPm);
+      var built = await buildPlayableEpisodes(detailTok.data);
+      rememberEpisodes(detailTok.data, built.episodes);
+      for (var i = 0; i < built.episodes.length; i++) {
+        if (built.episodes[i].episode === episodeNo) {
+          var picked = decodeToken(built.episodes[i].id);
+          if (picked && picked.data) return toStreamResult(picked.data, detailTok.data.pm || fallbackPm);
+        }
+      }
+      return [];
+    }
+    return toStreamResult(streamMeta(
+      detailTok.data.u,
+      (detailTok.data.t || "电视") + " · 实时直播",
+      detailTok.data.pm || fallbackPm,
+      (detailTok.data.g || "IPTV") + " · 专网直连"
+    ), fallbackPm);
+  }
+
+  var seriesName = String(params.seriesName || "").trim();
+  if (!seriesName) return [];
+  var savedByName = storedEpisode(seriesName, episodeNo > 1 ? episodeNo : 1);
+  if (savedByName && savedByName.u) return toStreamResult(savedByName, fallbackPm);
+
+  try {
+    var endpoints = resolveEndpoints(params.serverUrl);
+    var channels = await fetchChannels(endpoints, false);
+    var wanted = normalizeKey(seriesName);
+    for (var c = 0; c < channels.length; c++) {
+      if (normalizeKey(channels[c].title) === wanted || normalizeKey(channels[c].tvgName) === wanted) {
+        return toStreamResult(streamMeta(
+          channels[c].url,
+          channels[c].title + " · 实时直播",
+          fallbackPm,
+          channels[c].group + " · 专网直连"
+        ), fallbackPm);
+      }
+    }
+  } catch (e) {}
+
+  return [];
 }
 
 async function handleEditAction(params) {
