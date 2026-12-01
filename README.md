@@ -1,4 +1,4 @@
-# StreamStack Rex IPTV 模块 (v2.3)
+# StreamStack Rex IPTV 模块 (v2.4)
 
 专为 **Rex 聚合媒体播放器** 全新重构设计的家庭专网极速电视直播与时移回看模块，深度适配 `rtp2httpd` 流媒体网关。
 
@@ -20,12 +20,12 @@ https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.j
 
 ---
 
-## 二、 v2.3 核心设计特性
+## 二、 v2.4 核心设计特性
 
 1. **开箱即用 · 极速起播**
    - 默认指向家庭内网 `rtp2httpd` 服务地址（`http://192.168.0.118:4555`），安装后无需填写配置即可直接观看；
    - 默认指定 Rex 内置解码内核（`playerType: "app"`），绕过系统 `AVPlayer` 对裸 `MPEG-TS` 流的试错等待，配合局端双分片华为 FCC 实现 **`20ms ~ 55ms` 秒开画面**；
-   - 频道和每一集的 `id` 就是 rtp2httpd 的 http 播放地址。详情页播放按钮只把这个 `id` 交给 `loadResource`，所以不能再塞自定义标识。
+   - 详情和选集都不写 `videoUrl`。不会结束的 MPEG-TS 如果放在 `videoUrl` 上，会被起播前探测吃掉，按钮就一直是「未加载到相关资源」。播放地址只由 `loadResource` 返回，并带上跳过探测的标记。
 2. **16:9 原生深色流光卡片美学**
    - 自动映射服务端预渲染的 `960x540 (16:9)` 深色微渐变流光横卡（`coverRatio: 1.78`），台标按黄金视觉比例居中留白不裁切，完美融入 Rex 毛玻璃深色界面；
    - 卡片实时展示当前正在播出的节目名称与时段角标（如 `正在直播：新闻联播` · `19:00 - 19:30`）。
