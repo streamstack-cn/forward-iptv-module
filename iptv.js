@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.4.0",
+  version: "2.5.0",
   requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -926,9 +926,9 @@ async function loadDetail(link) {
 
   var descLines = [];
   if (liveInfo.current) {
-    descLines.push("2.4 正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
+    descLines.push("2.5 正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
   } else {
-    descLines.push("2.4 正在直播：" + d.t + " 实时高清信号");
+    descLines.push("2.5 正在直播：" + d.t + " 实时高清信号");
   }
 
   var upcoming = [];
@@ -1004,10 +1004,17 @@ async function loadDetail(link) {
   return applyPlayerMode(detailItem, playerMode);
 }
 
+function playbackHeaders() {
+  return {
+    "X-Rex-Skip-Redirect-Probe": "1",
+    "X-Forward-Skip-Redirect-Probe": "1"
+  };
+}
+
 function toStreamResult(meta, fallbackMode) {
   if (!meta || !/^https?:\/\//i.test(String(meta.u || ""))) return [];
   var mode = meta.pm || fallbackMode || "";
-  var headers = { "X-Forward-Skip-Redirect-Probe": "1" };
+  var headers = playbackHeaders();
   var res = {
     name: meta.n || "直播",
     description: meta.d || "MPEG-TS",
@@ -1065,7 +1072,6 @@ async function resourceFromDetail(detail, episodeNo, fallbackPm) {
 
 async function loadResource(params) {
   params = params || {};
-  if (params.tmdbId || params.imdbId) return [];
   var fallbackPm = playerModeFrom(params);
   var episodeNo = Number(params.episode) || 0;
   var id = String(params.id || "");
@@ -1105,7 +1111,7 @@ async function loadResource(params) {
   else if (link.indexOf("ch:") === 0) lookup = link;
   else lookup = String(params.seriesName || "").trim();
   if (!lookup) return [];
-  if (/^\d+$/.test(id)) return [];
+  if (params.tmdbId || params.imdbId || /^\d+$/.test(id)) return [];
   try {
     var channel = await findChannelByName(lookup);
     if (!channel || !ownServer(channel.url)) return [];

@@ -6,11 +6,11 @@
     {
       "id": "streamstack.iptv",
       "title": "电视直播",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "requiredVersion": "0.0.7",
       "description": "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。",
       "author": "StreamStack",
-      "url": "https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.js?v=2.4.0",
+      "url": "https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.js?v=2.5.0",
       "i18n": {
         "en": {
           "电视直播": "Live TV",
