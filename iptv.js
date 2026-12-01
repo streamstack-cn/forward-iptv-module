@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.6.0",
+  version: "2.7.0",
   requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -569,6 +569,7 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     durationText: badgeText,
     description: subtitle,
     link: channel.url,
+    videoUrl: channel.url,
     actions: [
       {
         id: "togglePin",
@@ -578,6 +579,9 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     ]
   };
 
+  var headers = playbackHeaders();
+  item.customHeaders = headers;
+  item.headers = headers;
   return applyPlayerMode(item, playerMode);
 }
 
@@ -729,15 +733,19 @@ function streamMeta(url, name, playerMode, description) {
 }
 
 function makeEpisode(meta, episodeNo, cover, fields) {
+  var headers = playbackHeaders();
   var item = {
-    id: encodeToken("r2h-stream", meta),
+    id: meta.u,
     type: "url",
     episode: episodeNo,
     title: meta.n,
     subtitle: fields.subtitle || "",
     coverUrl: cover,
     backdropPath: cover,
-    coverRatio: 1.78
+    coverRatio: 1.78,
+    videoUrl: meta.u,
+    customHeaders: headers,
+    headers: headers
   };
   if (fields.durationText) item.durationText = fields.durationText;
   if (fields.duration) item.duration = fields.duration;
@@ -926,13 +934,10 @@ async function loadDetail(link) {
   rememberEpisodes(d, episodes);
 
   var descLines = [];
-  var resourceTrace = "";
-  try { resourceTrace = String(Widget.storage.get("resource_trace") || ""); } catch (e) { resourceTrace = ""; }
-  descLines.push(resourceTrace ? ("2.6 " + resourceTrace) : "2.6 还没有资源回调");
   if (liveInfo.current) {
-    descLines.push("正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
+    descLines.push("2.7 正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
   } else {
-    descLines.push("正在直播：" + d.t + " 实时高清信号");
+    descLines.push("2.7 正在直播：" + d.t + " 实时高清信号");
   }
 
   var upcoming = [];
@@ -980,10 +985,10 @@ async function loadDetail(link) {
 
   var posterImg = d.p || d.c;
   var hasCatchupEps = episodes.length > 1;
-  var detailLink = encodeDetailLink(d);
+  var playHeaders = playbackHeaders();
 
   var detailItem = {
-    id: detailLink,
+    id: d.u,
     type: "url",
     mediaType: hasCatchupEps ? "tv" : "movie",
     title: d.t,
@@ -997,7 +1002,10 @@ async function loadDetail(link) {
     coverRatio: 1.78,
     genreTitle: d.cd > 0 ? d.g + " · " + d.cd + "天回看" : d.g + " · 实时直播",
     genreItems: [{ id: d.g, title: d.g }],
-    link: detailLink,
+    link: d.u,
+    videoUrl: d.u,
+    customHeaders: playHeaders,
+    headers: playHeaders,
     relatedItems: related
   };
 
