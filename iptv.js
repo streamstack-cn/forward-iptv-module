@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.5.0",
+  version: "2.6.0",
   requiredVersion: "0.0.7",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -493,7 +493,8 @@ function rememberPrefs(params) {
 }
 
 function readPrefs() {
-  var prefs = Widget.storage.get("prefs");
+  var prefs = null;
+  try { prefs = Widget.storage.get("prefs"); } catch (e) { prefs = null; }
   if (!prefs || typeof prefs !== "object") {
     return { serverUrl: DEFAULT_SERVER, catchupWindow: "48", playerMode: "app" };
   }
@@ -532,7 +533,7 @@ function ownServer(url) {
   var origin = originOf(url);
   if (!origin) return false;
   var prefs = readPrefs();
-  var configured = String(prefs.serverUrl || "").replace(/\/+$/, "");
+  var configured = originOf(prefs.serverUrl) || String(prefs.serverUrl || "").replace(/\/+$/, "");
   return origin === configured || origin === DEFAULT_SERVER || origin === "http://192.168.0.119:4555";
 }
 
@@ -925,10 +926,13 @@ async function loadDetail(link) {
   rememberEpisodes(d, episodes);
 
   var descLines = [];
+  var resourceTrace = "";
+  try { resourceTrace = String(Widget.storage.get("resource_trace") || ""); } catch (e) { resourceTrace = ""; }
+  descLines.push(resourceTrace ? ("2.6 " + resourceTrace) : "2.6 还没有资源回调");
   if (liveInfo.current) {
-    descLines.push("2.5 正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
+    descLines.push("正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
   } else {
-    descLines.push("2.5 正在直播：" + d.t + " 实时高清信号");
+    descLines.push("正在直播：" + d.t + " 实时高清信号");
   }
 
   var upcoming = [];
@@ -1070,7 +1074,35 @@ async function resourceFromDetail(detail, episodeNo, fallbackPm) {
   return toStreamResult(streamMeta(detail.u, (detail.t || "电视") + " · 实时直播", mode, "实时直播"), mode);
 }
 
+function resourceBrief(params) {
+  function cut(value) {
+    var text = String(value || "");
+    if (text.indexOf("r2h-") === 0) return text.slice(0, 14);
+    if (/^https?:/i.test(text)) return "http";
+    return text.slice(0, 16);
+  }
+  params = params || {};
+  return "id=" + cut(params.id) + " link=" + cut(params.link) + " 名=" + String(params.seriesName || "").slice(0, 16) + " 集=" + String(params.episode || "");
+}
+
+function rememberResourceTrace(text) {
+  try { Widget.storage.set("resource_trace", String(text || "")); } catch (e) {}
+}
+
 async function loadResource(params) {
+  var outcome = "空";
+  try {
+    var result = await loadResourceInner(params);
+    outcome = result && result[0] && result[0].url ? "有地址" : "空";
+    rememberResourceTrace(resourceBrief(params) + " => " + outcome);
+    return result || [];
+  } catch (err) {
+    rememberResourceTrace(resourceBrief(params) + " => 异常");
+    return [];
+  }
+}
+
+async function loadResourceInner(params) {
   params = params || {};
   var fallbackPm = playerModeFrom(params);
   var episodeNo = Number(params.episode) || 0;
@@ -1111,7 +1143,6 @@ async function loadResource(params) {
   else if (link.indexOf("ch:") === 0) lookup = link;
   else lookup = String(params.seriesName || "").trim();
   if (!lookup) return [];
-  if (params.tmdbId || params.imdbId || /^\d+$/.test(id)) return [];
   try {
     var channel = await findChannelByName(lookup);
     if (!channel || !ownServer(channel.url)) return [];

@@ -1,4 +1,4 @@
-# StreamStack Rex IPTV 模块 (v2.5)
+# StreamStack Rex IPTV 模块 (v2.6)
 
 专为 **Rex 聚合媒体播放器** 全新重构设计的家庭专网极速电视直播与时移回看模块，深度适配 `rtp2httpd` 流媒体网关。
 
@@ -20,7 +20,7 @@ https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.j
 
 ---
 
-## 二、 v2.5 核心设计特性
+## 二、 v2.6 核心设计特性
 
 1. **开箱即用 · 极速起播**
    - 默认指向家庭内网 `rtp2httpd` 服务地址（`http://192.168.0.118:4555`），安装后无需填写配置即可直接观看；
