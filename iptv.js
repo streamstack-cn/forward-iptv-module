@@ -1,17 +1,17 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "2.7.0",
-  requiredVersion: "0.0.7",
+  version: "3.0.0",
+  requiredVersion: "0.0.1",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
-  description: "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。",
+  description: "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。",
   detailCacheDuration: 0,
   continuousPlay: true,
   i18n: {
     en: {
       "电视直播": "Live TV",
-      "专网极速电视直播与时移回看模块，采用 16:9 原生横版卡片与实时节目导视。": "High-speed Live TV & Catchup module with 16:9 native cards and live EPG guide.",
+      "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。": "High-speed Live TV & Catchup module with native HLS streaming, 16:9 cards and live EPG guide.",
       "精选热播": "Featured Live",
       "频道列表": "Channels",
       "搜索频道与节目": "Search TV & Guide",
@@ -23,6 +23,7 @@ var WidgetMetadata = {
     },
     "zh-Hant": {
       "电视直播": "電視直播",
+      "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。": "專網極速電視直播與時移回看模組，原生 HLS 穩定流封裝，採用 16:9 橫版卡片與即時節目導視。",
       "精选热播": "精選熱播",
       "频道列表": "頻道列表",
       "搜索频道与节目": "搜尋頻道與節目",
@@ -39,9 +40,9 @@ var WidgetMetadata = {
       title: "IPTV 服务地址",
       type: "input",
       value: "http://192.168.0.118:4555",
-      description: "填写 rtp2httpd 服务根地址或 M3U 订阅链接",
+      description: "填写群晖 IPTV 服务根地址（自动联动 :4556 HLS 网关）",
       placeholders: [
-        { title: "群晖 IPTV 专线 (118)", value: "http://192.168.0.118:4555" },
+        { title: "群晖万兆专线 (118)", value: "http://192.168.0.118:4555" },
         { title: "群晖 2.5G 线路 (119)", value: "http://192.168.0.119:4555" }
       ]
     },
@@ -62,8 +63,8 @@ var WidgetMetadata = {
       type: "enumeration",
       value: "app",
       enumOptions: [
-        { title: "Rex 内置内核（秒开 TS 流推荐）", value: "app" },
-        { title: "系统播放器", value: "system" },
+        { title: "Rex 内置内核（推荐 · 全格式硬解）", value: "app" },
+        { title: "系统播放器（AVPlayer）", value: "system" },
         { title: "自动选择", value: "auto" }
       ]
     }
@@ -109,7 +110,7 @@ var WidgetMetadata = {
     },
     {
       id: "loadResource",
-      title: "直播与回看线路",
+      title: "电视直播与回看源",
       functionName: "loadResource",
       type: "stream",
       cacheDuration: 0,
@@ -134,6 +135,7 @@ var WidgetMetadata = {
 };
 
 var DEFAULT_SERVER = "http://192.168.0.118:4555";
+var HLS_PORT = "4556";
 var M3U_TTL_MS = 5 * 60 * 1000;
 var EPG_TTL_MS = 10 * 60 * 1000;
 var B64_TABLE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -238,16 +240,6 @@ function decodeToken(raw) {
   }
 }
 
-function encodeDetailLink(obj) {
-  return encodeToken("r2h-detail", obj);
-}
-
-function decodeDetailLink(link) {
-  var token = decodeToken(link);
-  if (!token || token.kind !== "detail" || !token.data || !token.data.u) return null;
-  return token.data;
-}
-
 function normalizeKey(str) {
   return String(str || "")
     .replace(/[\s\-_]+/g, "")
@@ -261,23 +253,72 @@ function cleanProgramTitle(title) {
     .trim();
 }
 
+function parseUrlParts(rawUrl) {
+  var m = String(rawUrl || "").trim().match(/^(https?:)\/\/([^/:]+)(?::(\d+))?(\/.*)?$/i);
+  if (!m) return null;
+  return {
+    proto: m[1].toLowerCase(),
+    host: m[2],
+    port: m[3] || "",
+    rel: m[4] || "/"
+  };
+}
+
 function resolveEndpoints(rawInput) {
   var raw = String(rawInput || DEFAULT_SERVER).trim().replace(/\/+$/, "");
   if (!raw) raw = DEFAULT_SERVER;
-  if (/\.m3u8?(\?.*)?$/i.test(raw)) {
-    var m = raw.match(/^(https?:\/\/[^/]+)/i);
-    var origin = m ? m[1] : DEFAULT_SERVER;
+  var p = parseUrlParts(raw);
+  if (!p) p = parseUrlParts(DEFAULT_SERVER);
+  var r2hPort = (p.port && p.port !== HLS_PORT) ? p.port : "4555";
+  var r2hOrigin = p.proto + "//" + p.host + ":" + r2hPort;
+  var hlsOrigin = p.proto + "//" + p.host + ":" + HLS_PORT;
+
+  if (/\.m3u8?(\?.*)?$/i.test(raw) && p.port !== HLS_PORT) {
     return {
-      base: origin,
+      base: r2hOrigin,
+      hlsBase: hlsOrigin,
       m3uUrl: raw,
-      epgNowUrl: origin + "/http/127.0.0.1:8080/epg_now.json"
+      epgNowUrl: r2hOrigin + "/http/127.0.0.1:8080/epg_now.json"
     };
   }
   return {
-    base: raw,
-    m3uUrl: raw + "/playlist.m3u",
-    epgNowUrl: raw + "/http/127.0.0.1:8080/epg_now.json"
+    base: r2hOrigin,
+    hlsBase: hlsOrigin,
+    m3uUrl: r2hOrigin + "/playlist.m3u",
+    epgNowUrl: r2hOrigin + "/http/127.0.0.1:8080/epg_now.json"
   };
+}
+
+function isHlsGatewayUrl(url) {
+  return /\/(live|catchup)\/[A-Za-z0-9\-_]+\/index\.m3u8$/i.test(String(url || ""));
+}
+
+function fromHlsGatewayUrl(url) {
+  var p = parseUrlParts(url);
+  if (!p) return null;
+  var m = p.rel.match(/^\/(live|catchup)\/([A-Za-z0-9\-_]+)\/index\.m3u8$/i);
+  if (!m) return null;
+  try {
+    var rel = base64UrlDecode(m[2]);
+    if (!rel || rel.charAt(0) !== "/") return null;
+    return {
+      mode: m[1].toLowerCase(),
+      rawUrl: p.proto + "//" + p.host + ":4555" + rel
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function toHlsUrl(rawStreamUrl, forceCatchup) {
+  var s = String(rawStreamUrl || "").trim();
+  if (!s) return "";
+  if (isHlsGatewayUrl(s)) return s;
+  var p = parseUrlParts(s);
+  if (!p || !p.rel || p.rel === "/") return s;
+  var mode = (forceCatchup || isCatchupUrl(p.rel)) ? "catchup" : "live";
+  var token = base64UrlEncode(p.rel);
+  return p.proto + "//" + p.host + ":" + HLS_PORT + "/" + mode + "/" + token + "/index.m3u8";
 }
 
 function toSubdirAssetUrl(logoUrl, subdir) {
@@ -300,6 +341,11 @@ function getPinnedMap() {
     }
   }
   return map;
+}
+
+function isPinnedChannel(pinnedMap, channel) {
+  if (!pinnedMap || !channel) return 0;
+  return pinnedMap[channel.key] || pinnedMap[channel.url] || 0;
 }
 
 function parseM3U(content) {
@@ -347,7 +393,7 @@ function parseM3U(content) {
 }
 
 async function fetchChannels(endpoints, forceRefresh) {
-  var cached = Widget.storage.get("cache:m3u_v21");
+  var cached = Widget.storage.get("cache:m3u_v30");
   var now = Date.now();
   if (!forceRefresh && cached && cached.m3uUrl === endpoints.m3uUrl && now - cached.ts < M3U_TTL_MS && Array.isArray(cached.items) && cached.items.length > 0) {
     return cached.items;
@@ -368,7 +414,7 @@ async function fetchChannels(endpoints, forceRefresh) {
     throw new Error("播放列表为空，请检查 IPTV 服务状态");
   }
 
-  Widget.storage.set("cache:m3u_v21", {
+  Widget.storage.set("cache:m3u_v30", {
     ts: now,
     m3uUrl: endpoints.m3uUrl,
     items: items
@@ -377,7 +423,7 @@ async function fetchChannels(endpoints, forceRefresh) {
 }
 
 async function fetchEpgNow(endpoints, forceRefresh) {
-  var cached = Widget.storage.get("cache:epg_now_v21");
+  var cached = Widget.storage.get("cache:epg_now_v30");
   var now = Date.now();
   if (!forceRefresh && cached && cached.url === endpoints.epgNowUrl && now - cached.ts < EPG_TTL_MS && cached.data) {
     return cached.data;
@@ -387,7 +433,7 @@ async function fetchEpgNow(endpoints, forceRefresh) {
     var res = await Widget.http.request({ url: endpoints.epgNowUrl, method: "GET", timeout: 6 });
     var payload = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
     if (payload && payload.aliases && payload.today) {
-      Widget.storage.set("cache:epg_now_v21", {
+      Widget.storage.set("cache:epg_now_v30", {
         ts: now,
         url: endpoints.epgNowUrl,
         data: payload
@@ -513,11 +559,6 @@ function isCatchupUrl(value) {
   return /\/catchup|playseek=/i.test(String(value || ""));
 }
 
-function originOf(url) {
-  var m = String(url || "").match(/^(https?:\/\/[^/]+)/i);
-  return m ? m[1] : "";
-}
-
 function sameUrl(a, b) {
   function norm(value) {
     try {
@@ -530,20 +571,37 @@ function sameUrl(a, b) {
 }
 
 function ownServer(url) {
-  var origin = originOf(url);
-  if (!origin) return false;
-  var prefs = readPrefs();
-  var configured = originOf(prefs.serverUrl) || String(prefs.serverUrl || "").replace(/\/+$/, "");
-  return origin === configured || origin === DEFAULT_SERVER || origin === "http://192.168.0.119:4555";
+  var p = parseUrlParts(url);
+  if (!p) return false;
+  if (p.host === "192.168.0.118" || p.host === "192.168.0.119") return true;
+  var cfg = parseUrlParts(readPrefs().serverUrl);
+  return Boolean(cfg && cfg.host === p.host);
 }
 
-function buildChannelCard(channel, epgNow, params, pinnedMap) {
+function buildDetailPayload(channel, epgNow, endpoints, prefs) {
+  return {
+    k: channel.key,
+    t: channel.title,
+    g: channel.group,
+    u: channel.url,
+    c: channel.card,
+    p: channel.poster,
+    cu: channel.catchupTpl,
+    cd: channel.catchupDays,
+    h: resolveEpgHash(channel, epgNow.aliases),
+    s: endpoints.base,
+    cw: String(prefs.catchupWindow || "48"),
+    pm: prefs.playerMode || "app"
+  };
+}
+
+function buildChannelCard(channel, epgNow, params, pinnedMap, endpoints) {
   var playerMode = params.playerMode || "app";
   var nowStr = getCnDateParts(0).full;
   var epgHash = resolveEpgHash(channel, epgNow.aliases);
   var liveInfo = findCurrentAndNext(epgHash ? epgNow.today[epgHash] : null, nowStr);
 
-  var isPinned = Boolean(pinnedMap && pinnedMap[channel.url]);
+  var isPinned = Boolean(isPinnedChannel(pinnedMap, channel));
   var curTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
   var subtitle = curTitle
     ? "正在直播：" + curTitle
@@ -554,11 +612,15 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     : (channel.catchupDays > 0 ? channel.catchupDays + "天回看" : "LIVE");
 
   rememberPrefs(params);
+  var liveHlsUrl = toHlsUrl(channel.url, false);
+  var detailToken = encodeToken("r2h-detail", buildDetailPayload(channel, epgNow, endpoints, {
+    catchupWindow: params.catchupWindow || "48",
+    playerMode: playerMode
+  }));
 
   var item = {
-    id: channel.url,
+    id: liveHlsUrl,
     type: "url",
-    mediaType: channel.catchupDays > 0 ? "tv" : "movie",
     title: channel.title,
     subtitle: subtitle,
     coverUrl: channel.card,
@@ -568,8 +630,7 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     genreTitle: isPinned ? "常用 · " + channel.group : channel.group,
     durationText: badgeText,
     description: subtitle,
-    link: channel.url,
-    videoUrl: channel.url,
+    link: detailToken,
     actions: [
       {
         id: "togglePin",
@@ -579,9 +640,6 @@ function buildChannelCard(channel, epgNow, params, pinnedMap) {
     ]
   };
 
-  var headers = playbackHeaders();
-  item.customHeaders = headers;
-  item.headers = headers;
   return applyPlayerMode(item, playerMode);
 }
 
@@ -599,14 +657,14 @@ async function loadFeatured(params) {
   var selected = [];
   for (var i = 0; i < channels.length; i++) {
     var ch = channels[i];
-    if (pinnedMap[ch.url] || FEATURED_NAMES[ch.title]) {
+    if (isPinnedChannel(pinnedMap, ch) || FEATURED_NAMES[ch.title]) {
       selected.push(ch);
     }
   }
 
   selected.sort(function(a, b) {
-    var pa = pinnedMap[a.url] || 9999;
-    var pb = pinnedMap[b.url] || 9999;
+    var pa = isPinnedChannel(pinnedMap, a) || 9999;
+    var pb = isPinnedChannel(pinnedMap, b) || 9999;
     if (pa !== pb) return pa - pb;
     var fa = FEATURED_NAMES[a.title] || 9999;
     var fb = FEATURED_NAMES[b.title] || 9999;
@@ -614,7 +672,7 @@ async function loadFeatured(params) {
   });
 
   return selected.map(function(c) {
-    return buildChannelCard(c, epgNow, params, pinnedMap);
+    return buildChannelCard(c, epgNow, params, pinnedMap, endpoints);
   });
 }
 
@@ -634,10 +692,10 @@ async function loadChannels(params) {
 
   if (category === "pinned") {
     for (var i = 0; i < channels.length; i++) {
-      if (pinnedMap[channels[i].url]) filtered.push(channels[i]);
+      if (isPinnedChannel(pinnedMap, channels[i])) filtered.push(channels[i]);
     }
     filtered.sort(function(a, b) {
-      return (pinnedMap[a.url] || 9999) - (pinnedMap[b.url] || 9999);
+      return (isPinnedChannel(pinnedMap, a) || 9999) - (isPinnedChannel(pinnedMap, b) || 9999);
     });
     if (filtered.length === 0) {
       for (var f = 0; f < channels.length; f++) {
@@ -651,11 +709,11 @@ async function loadChannels(params) {
     var pinnedPart = [];
     var normalPart = [];
     for (var j = 0; j < channels.length; j++) {
-      if (pinnedMap[channels[j].url]) pinnedPart.push(channels[j]);
+      if (isPinnedChannel(pinnedMap, channels[j])) pinnedPart.push(channels[j]);
       else normalPart.push(channels[j]);
     }
     pinnedPart.sort(function(a, b) {
-      return (pinnedMap[a.url] || 9999) - (pinnedMap[b.url] || 9999);
+      return (isPinnedChannel(pinnedMap, a) || 9999) - (isPinnedChannel(pinnedMap, b) || 9999);
     });
     filtered = pinnedPart.concat(normalPart);
   } else {
@@ -665,7 +723,7 @@ async function loadChannels(params) {
   }
 
   return filtered.map(function(c) {
-    return buildChannelCard(c, epgNow, params, pinnedMap);
+    return buildChannelCard(c, epgNow, params, pinnedMap, endpoints);
   });
 }
 
@@ -697,7 +755,7 @@ async function searchChannels(params) {
       ch.group.toLowerCase().indexOf(kw) !== -1 ||
       curProg.indexOf(kw) !== -1
     ) {
-      matched.push(buildChannelCard(ch, epgNow, params, pinnedMap));
+      matched.push(buildChannelCard(ch, epgNow, params, pinnedMap, endpoints));
     }
   }
   return matched;
@@ -723,17 +781,16 @@ function formatDayPrefix(startStr, todayYmd, yesterdayYmd) {
   return startStr.substring(4, 6) + "-" + startStr.substring(6, 8) + " " + hm;
 }
 
-function streamMeta(url, name, playerMode, description) {
+function streamMeta(hlsUrl, name, playerMode, description) {
   return {
-    u: url,
-    n: name || "直播",
-    d: description || "MPEG-TS",
+    u: hlsUrl,
+    n: name || "电视直播",
+    d: description || "HLS 稳定流",
     pm: playerMode || "app"
   };
 }
 
 function makeEpisode(meta, episodeNo, cover, fields) {
-  var headers = playbackHeaders();
   var item = {
     id: meta.u,
     type: "url",
@@ -743,9 +800,8 @@ function makeEpisode(meta, episodeNo, cover, fields) {
     coverUrl: cover,
     backdropPath: cover,
     coverRatio: 1.78,
-    videoUrl: meta.u,
-    customHeaders: headers,
-    headers: headers
+    link: meta.u,
+    videoUrl: meta.u
   };
   if (fields.durationText) item.durationText = fields.durationText;
   if (fields.duration) item.duration = fields.duration;
@@ -756,12 +812,7 @@ function rememberEpisodes(detail, episodes) {
   var eps = {};
   for (var i = 0; i < episodes.length; i++) {
     var ep = episodes[i];
-    var token = decodeToken(ep.id);
-    if (token && token.data && token.data.u) {
-      eps[String(ep.episode)] = token.data;
-    } else if (isHttpUrl(ep.videoUrl) || isHttpUrl(ep.id)) {
-      eps[String(ep.episode)] = streamMeta(ep.videoUrl || ep.id, ep.title, detail.pm, ep.subtitle || "");
-    }
+    eps[String(ep.episode)] = streamMeta(ep.videoUrl || ep.id, ep.title, detail.pm, ep.subtitle || "");
   }
   var rec = { ts: Date.now(), title: detail.t || "", eps: eps };
   if (detail.t) Widget.storage.set("active_eps:" + normalizeKey(detail.t), rec);
@@ -791,10 +842,11 @@ async function buildPlayableEpisodes(d) {
   var curProgTitle = liveInfo.current ? cleanProgramTitle(liveInfo.current[2]) : "";
   var episodes = [];
   var epNo = 1;
-  var liveName = curProgTitle ? "实时直播 · " + curProgTitle : "实时直播 · " + d.t;
+  var liveHlsUrl = toHlsUrl(d.u, false);
+  var liveName = curProgTitle ? "🔴 实时直播 · " + curProgTitle : "🔴 实时直播 · " + d.t;
 
   episodes.push(makeEpisode(
-    streamMeta(d.u, liveName, playerMode, d.g ? d.g + " · 实时直播" : "实时直播"),
+    streamMeta(liveHlsUrl, liveName, playerMode, d.g ? d.g + " · HLS 实时直播" : "HLS 实时直播"),
     epNo++,
     d.c,
     {
@@ -811,10 +863,10 @@ async function buildPlayableEpisodes(d) {
       var curStartMs = parseCnTimeMs(liveInfo.current[0]);
       var curStopMs = parseCnTimeMs(liveInfo.current[1]);
       if (nowMs - curStartMs >= 180 * 1000) {
-        var restartUrl = buildCatchupUrl(d.cu, liveInfo.current[0], liveInfo.current[1]);
+        var restartUrl = toHlsUrl(buildCatchupUrl(d.cu, liveInfo.current[0], liveInfo.current[1]), true);
         var durSecCur = Math.max(60, Math.round((curStopMs - curStartMs) / 1000));
         episodes.push(makeEpisode(
-          streamMeta(restartUrl, "从头回看 · " + curProgTitle, playerMode, "当前节目从头播放"),
+          streamMeta(restartUrl, "⏪ 从头回看 · " + curProgTitle, playerMode, "当前节目从头播放"),
           epNo++,
           d.c,
           {
@@ -836,7 +888,7 @@ async function buildPlayableEpisodes(d) {
       if (durSec < 180) continue;
 
       var pTitle = cleanProgramTitle(p[2]);
-      var cuUrl = buildCatchupUrl(d.cu, p[0], p[1]);
+      var cuUrl = toHlsUrl(buildCatchupUrl(d.cu, p[0], p[1]), true);
       var timePrefix = formatDayPrefix(p[0], nowParts.ymd, yesterdayYmd);
       episodes.push(makeEpisode(
         streamMeta(cuUrl, timePrefix + " · " + pTitle, playerMode, "节目回看"),
@@ -858,15 +910,22 @@ async function buildPlayableEpisodes(d) {
     liveInfo: liveInfo,
     curProgTitle: curProgTitle,
     nowStr: nowStr,
-    playerMode: playerMode
+    playerMode: playerMode,
+    liveHlsUrl: liveHlsUrl
   };
 }
 
 async function findChannelByUrl(url) {
-  var endpoints = resolveEndpoints(originOf(url) || readPrefs().serverUrl);
+  var target = url;
+  var unwrapped = fromHlsGatewayUrl(url);
+  if (unwrapped && unwrapped.rawUrl) target = unwrapped.rawUrl;
+  var prefs = readPrefs();
+  var endpoints = resolveEndpoints(prefs.serverUrl);
   var channels = await fetchChannels(endpoints, false);
   for (var i = 0; i < channels.length; i++) {
-    if (sameUrl(channels[i].url, url)) return channels[i];
+    if (sameUrl(channels[i].url, target) || sameUrl(toHlsUrl(channels[i].url, false), url)) {
+      return channels[i];
+    }
   }
   return null;
 }
@@ -875,47 +934,46 @@ async function detailFromLiveUrl(url) {
   var channel = await findChannelByUrl(url);
   if (!channel) return null;
   var prefs = readPrefs();
-  var endpoints = resolveEndpoints(originOf(url) || prefs.serverUrl);
+  var endpoints = resolveEndpoints(prefs.serverUrl);
   var epgNow = await fetchEpgNow(endpoints, false);
-  return {
-    k: channel.key,
-    t: channel.title,
-    g: channel.group,
-    u: channel.url,
-    c: channel.card,
-    p: channel.poster,
-    cu: channel.catchupTpl,
-    cd: channel.catchupDays,
-    h: resolveEpgHash(channel, epgNow.aliases),
-    s: endpoints.base,
-    cw: prefs.catchupWindow,
-    pm: prefs.playerMode
-  };
+  return buildDetailPayload(channel, epgNow, endpoints, prefs);
 }
 
 async function loadDetail(link) {
   var raw = String(link || "");
   var opened = decodeToken(raw);
   if (opened && opened.kind === "stream" && opened.data && opened.data.u) {
+    var sHls = toHlsUrl(opened.data.u, isCatchupUrl(opened.data.u));
     return applyPlayerMode({
-      id: opened.data.u,
+      id: sHls,
       type: "url",
-      mediaType: "movie",
-      title: opened.data.n || "直播",
+      title: opened.data.n || "电视直播",
       description: opened.data.d || "",
-      link: raw
+      link: sHls,
+      videoUrl: sHls
     }, opened.data.pm || "app");
   }
 
   var d = opened && opened.kind === "detail" ? opened.data : null;
   if (!d && isHttpUrl(raw)) {
-    if (isCatchupUrl(raw)) {
+    var gw = fromHlsGatewayUrl(raw);
+    if (gw && gw.mode === "catchup") {
       return applyPlayerMode({
         id: raw,
         type: "url",
-        mediaType: "movie",
-        title: "回看",
-        link: raw
+        title: "节目回看",
+        link: raw,
+        videoUrl: raw
+      }, readPrefs().playerMode);
+    }
+    if (!gw && isCatchupUrl(raw)) {
+      var cuHls = toHlsUrl(raw, true);
+      return applyPlayerMode({
+        id: cuHls,
+        type: "url",
+        title: "节目回看",
+        link: cuHls,
+        videoUrl: cuHls
       }, readPrefs().playerMode);
     }
     d = await detailFromLiveUrl(raw);
@@ -931,13 +989,14 @@ async function loadDetail(link) {
   var curProgTitle = built.curProgTitle;
   var nowStr = built.nowStr;
   var playerMode = built.playerMode;
+  var liveHlsUrl = built.liveHlsUrl;
   rememberEpisodes(d, episodes);
 
   var descLines = [];
   if (liveInfo.current) {
-    descLines.push("2.7 正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
+    descLines.push("正在直播：" + curProgTitle + "（" + hhmm(liveInfo.current[0]) + " - " + hhmm(liveInfo.current[1]) + "）");
   } else {
-    descLines.push("2.7 正在直播：" + d.t + " 实时高清信号");
+    descLines.push("正在直播：" + d.t + " 实时高清信号");
   }
 
   var upcoming = [];
@@ -951,21 +1010,22 @@ async function loadDetail(link) {
     descLines.push("");
     descLines.push("即将播出：");
     for (var k = 0; k < upcoming.length; k++) {
-      descLines.push("- " + hhmm(upcoming[k][0]) + "  " + cleanProgramTitle(upcoming[k][2]));
+      descLines.push("· " + hhmm(upcoming[k][0]) + "  " + cleanProgramTitle(upcoming[k][2]));
     }
   }
 
   descLines.push("");
   descLines.push(d.cd > 0
-    ? "专网极速直连 · 支持过去 " + d.cd + " 天节目免密点播回看（下方选集按时间倒序排列）"
-    : "专网极速直连 · 实时高清直播频道");
+    ? "专网 HLS 零转码稳定直连 · 支持过去 " + d.cd + " 天节目回看（下方选集按时间倒序排列）"
+    : "专网 HLS 零转码稳定直连 · 实时高清直播频道");
 
   var related = [];
-  var m3uCached = Widget.storage.get("cache:m3u_v21");
-  var epgCached = Widget.storage.get("cache:epg_now_v21");
+  var m3uCached = Widget.storage.get("cache:m3u_v30");
+  var epgCached = Widget.storage.get("cache:epg_now_v30");
   if (m3uCached && Array.isArray(m3uCached.items)) {
     var epgData = epgCached && epgCached.data ? epgCached.data : { aliases: {}, today: {} };
     var pinnedMap = getPinnedMap();
+    var epCfg = resolveEndpoints(d.s);
     for (var rIdx = 0; rIdx < m3uCached.items.length; rIdx++) {
       var sibling = m3uCached.items[rIdx];
       if (sibling.group === d.g && sibling.key !== d.k) {
@@ -973,7 +1033,7 @@ async function loadDetail(link) {
           serverUrl: d.s,
           catchupWindow: d.cw,
           playerMode: playerMode
-        }, pinnedMap));
+        }, pinnedMap, epCfg));
         if (related.length >= 16) break;
       }
     }
@@ -985,12 +1045,10 @@ async function loadDetail(link) {
 
   var posterImg = d.p || d.c;
   var hasCatchupEps = episodes.length > 1;
-  var playHeaders = playbackHeaders();
 
   var detailItem = {
-    id: d.u,
+    id: liveHlsUrl,
     type: "url",
-    mediaType: hasCatchupEps ? "tv" : "movie",
     title: d.t,
     subtitle: subtitleStr,
     description: descLines.join("\n"),
@@ -1002,37 +1060,27 @@ async function loadDetail(link) {
     coverRatio: 1.78,
     genreTitle: d.cd > 0 ? d.g + " · " + d.cd + "天回看" : d.g + " · 实时直播",
     genreItems: [{ id: d.g, title: d.g }],
-    link: d.u,
-    videoUrl: d.u,
-    customHeaders: playHeaders,
-    headers: playHeaders,
+    link: liveHlsUrl,
+    videoUrl: liveHlsUrl,
     relatedItems: related
   };
 
   if (hasCatchupEps) {
+    detailItem.episode = 1;
     detailItem.episodeItems = episodes;
   }
 
   return applyPlayerMode(detailItem, playerMode);
 }
 
-function playbackHeaders() {
-  return {
-    "X-Rex-Skip-Redirect-Probe": "1",
-    "X-Forward-Skip-Redirect-Probe": "1"
-  };
-}
-
 function toStreamResult(meta, fallbackMode) {
-  if (!meta || !/^https?:\/\//i.test(String(meta.u || ""))) return [];
-  var mode = meta.pm || fallbackMode || "";
-  var headers = playbackHeaders();
+  if (!meta || !isHttpUrl(meta.u)) return [];
+  var hlsUrl = toHlsUrl(meta.u, isCatchupUrl(meta.u));
+  var mode = meta.pm || fallbackMode || "app";
   var res = {
-    name: meta.n || "直播",
-    description: meta.d || "MPEG-TS",
-    url: meta.u,
-    customHeaders: headers,
-    headers: headers
+    name: meta.n || "电视直播",
+    description: meta.d || "HLS 零转码稳定流",
+    url: hlsUrl
   };
   if (mode === "app" || mode === "system") res.playerType = mode;
   return [res];
@@ -1044,13 +1092,12 @@ function playerModeFrom(params) {
   return readPrefs().playerMode || "app";
 }
 
-function pickHttp(params) {
-  var id = String(params.id || "");
-  var link = String(params.link || "");
-  var videoUrl = String(params.videoUrl || "");
-  if (ownServer(id)) return id;
-  if (ownServer(link)) return link;
-  if (ownServer(videoUrl)) return videoUrl;
+function pickOwnedHttp(params) {
+  var candidates = [params.link, params.id, params.videoUrl];
+  for (var i = 0; i < candidates.length; i++) {
+    var v = String(candidates[i] || "").trim();
+    if (v && ownServer(v)) return v;
+  }
   return "";
 }
 
@@ -1061,7 +1108,9 @@ async function findChannelByName(name) {
   var channels = await fetchChannels(resolveEndpoints(readPrefs().serverUrl), false);
   for (var i = 0; i < channels.length; i++) {
     if (raw && channels[i].key === raw) return channels[i];
-    if (wanted && (normalizeKey(channels[i].title) === wanted || normalizeKey(channels[i].tvgName) === wanted)) return channels[i];
+    if (wanted && (normalizeKey(channels[i].title) === wanted || normalizeKey(channels[i].tvgName) === wanted)) {
+      return channels[i];
+    }
   }
   return null;
 }
@@ -1074,38 +1123,24 @@ async function resourceFromDetail(detail, episodeNo, fallbackPm) {
     var built = await buildPlayableEpisodes(detail);
     rememberEpisodes(detail, built.episodes);
     for (var i = 0; i < built.episodes.length; i++) {
-      if (built.episodes[i].episode !== episodeNo) continue;
-      var picked = decodeToken(built.episodes[i].id);
-      if (picked && picked.data && picked.data.u) return toStreamResult(picked.data, mode);
+      if (built.episodes[i].episode === episodeNo) {
+        return toStreamResult(
+          streamMeta(built.episodes[i].videoUrl, built.episodes[i].title, mode, built.episodes[i].subtitle || "节目回看"),
+          mode
+        );
+      }
     }
   }
-  return toStreamResult(streamMeta(detail.u, (detail.t || "电视") + " · 实时直播", mode, "实时直播"), mode);
-}
-
-function resourceBrief(params) {
-  function cut(value) {
-    var text = String(value || "");
-    if (text.indexOf("r2h-") === 0) return text.slice(0, 14);
-    if (/^https?:/i.test(text)) return "http";
-    return text.slice(0, 16);
-  }
-  params = params || {};
-  return "id=" + cut(params.id) + " link=" + cut(params.link) + " 名=" + String(params.seriesName || "").slice(0, 16) + " 集=" + String(params.episode || "");
-}
-
-function rememberResourceTrace(text) {
-  try { Widget.storage.set("resource_trace", String(text || "")); } catch (e) {}
+  return toStreamResult(
+    streamMeta(toHlsUrl(detail.u, false), (detail.t || "电视") + " · 实时直播", mode, "HLS 零转码稳定流"),
+    mode
+  );
 }
 
 async function loadResource(params) {
-  var outcome = "空";
   try {
-    var result = await loadResourceInner(params);
-    outcome = result && result[0] && result[0].url ? "有地址" : "空";
-    rememberResourceTrace(resourceBrief(params) + " => " + outcome);
-    return result || [];
+    return (await loadResourceInner(params)) || [];
   } catch (err) {
-    rememberResourceTrace(resourceBrief(params) + " => 异常");
     return [];
   }
 }
@@ -1118,32 +1153,34 @@ async function loadResourceInner(params) {
   var link = String(params.link || "");
   var fromId = decodeToken(id);
   var fromLink = decodeToken(link);
-  var streamTok = fromId && fromId.kind === "stream" ? fromId : null;
-  if (!streamTok && fromLink && fromLink.kind === "stream") streamTok = fromLink;
-  if (streamTok && streamTok.data && streamTok.data.u) return toStreamResult(streamTok.data, fallbackPm);
 
-  var detailTok = fromId && fromId.kind === "detail" ? fromId : null;
-  if (!detailTok && fromLink && fromLink.kind === "detail") detailTok = fromLink;
+  var streamTok = fromId && fromId.kind === "stream" ? fromId : (fromLink && fromLink.kind === "stream" ? fromLink : null);
+  if (streamTok && streamTok.data && streamTok.data.u) {
+    return toStreamResult(streamTok.data, fallbackPm);
+  }
+
+  var detailTok = fromId && fromId.kind === "detail" ? fromId : (fromLink && fromLink.kind === "detail" ? fromLink : null);
   if (detailTok && detailTok.data && detailTok.data.u) {
-    try {
-      return await resourceFromDetail(detailTok.data, episodeNo, fallbackPm);
-    } catch (e) {
-      return [];
-    }
+    return await resourceFromDetail(detailTok.data, episodeNo, fallbackPm);
   }
 
-  var playUrl = pickHttp(params);
-  if (playUrl && isCatchupUrl(playUrl)) {
-    return toStreamResult(streamMeta(playUrl, params.episodeName || "回看", fallbackPm, "节目回看"), fallbackPm);
-  }
-  if (playUrl && episodeNo > 1 && !isCatchupUrl(id)) {
-    try {
+  var playUrl = pickOwnedHttp(params);
+  if (playUrl) {
+    var gw = fromHlsGatewayUrl(playUrl);
+    if ((gw && gw.mode === "catchup") || (!gw && isCatchupUrl(playUrl))) {
+      return toStreamResult(
+        streamMeta(toHlsUrl(playUrl, true), params.episodeName || "节目回看", fallbackPm, "HLS 节目回看"),
+        fallbackPm
+      );
+    }
+    if (episodeNo > 1) {
       var liveDetail = await detailFromLiveUrl(playUrl);
       if (liveDetail) return await resourceFromDetail(liveDetail, episodeNo, fallbackPm);
-    } catch (e1) {}
-  }
-  if (playUrl) {
-    return toStreamResult(streamMeta(playUrl, params.episodeName || params.seriesName || "实时直播", fallbackPm, "实时直播"), fallbackPm);
+    }
+    return toStreamResult(
+      streamMeta(toHlsUrl(playUrl, false), params.episodeName || params.seriesName || "实时直播", fallbackPm, "HLS 零转码稳定流"),
+      fallbackPm
+    );
   }
 
   var lookup = "";
@@ -1151,22 +1188,22 @@ async function loadResourceInner(params) {
   else if (link.indexOf("ch:") === 0) lookup = link;
   else lookup = String(params.seriesName || "").trim();
   if (!lookup) return [];
-  try {
-    var channel = await findChannelByName(lookup);
-    if (!channel || !ownServer(channel.url)) return [];
-    if (episodeNo > 1) {
-      var named = await detailFromLiveUrl(channel.url);
-      if (named) return await resourceFromDetail(named, episodeNo, fallbackPm);
-    }
-    return toStreamResult(streamMeta(channel.url, channel.title + " · 实时直播", fallbackPm, "实时直播"), fallbackPm);
-  } catch (e2) {
-    return [];
+
+  var channel = await findChannelByName(lookup);
+  if (!channel || !ownServer(channel.url)) return [];
+  if (episodeNo > 1) {
+    var named = await detailFromLiveUrl(channel.url);
+    if (named) return await resourceFromDetail(named, episodeNo, fallbackPm);
   }
+  return toStreamResult(
+    streamMeta(toHlsUrl(channel.url, false), channel.title + " · 实时直播", fallbackPm, "HLS 零转码稳定流"),
+    fallbackPm
+  );
 }
 
 async function handleEditAction(params) {
-  Widget.storage.remove("cache:m3u_v21");
-  Widget.storage.remove("cache:epg_now_v21");
+  Widget.storage.remove("cache:m3u_v30");
+  Widget.storage.remove("cache:epg_now_v30");
   var endpoints = resolveEndpoints(params && params.serverUrl);
   await Promise.all([
     fetchChannels(endpoints, true),
@@ -1179,13 +1216,19 @@ async function handleEditAction(params) {
 }
 
 function handleItemAction(params) {
-  var pinKey = String((params && params.itemId) || "");
-  if (!pinKey) return { refresh: false };
+  var rawId = String((params && params.itemId) || "");
+  if (!rawId) return { refresh: false };
+
+  var pinKey = rawId;
+  var gw = fromHlsGatewayUrl(rawId);
+  if (gw && gw.rawUrl) pinKey = gw.rawUrl;
 
   var list = Widget.storage.get("pinned_channels");
   if (!Array.isArray(list)) list = [];
 
   var idx = list.indexOf(pinKey);
+  if (idx === -1 && pinKey !== rawId) idx = list.indexOf(rawId);
+
   if (idx !== -1) {
     list.splice(idx, 1);
     Widget.storage.set("pinned_channels", list);
