@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "3.3.0",
+  version: "3.4.0",
   requiredVersion: "0.0.1",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -699,6 +699,21 @@ function pickGuideHit(programs, kw, kwCompact, nowStr) {
   return null;
 }
 
+function channelSearchRank(channel, kw, kwCompact) {
+  var title = String(channel.title || "").toLowerCase();
+  var titleCompact = title.replace(/[\s\-_]+/g, "");
+  if (title.indexOf(kw) === 0 || (kwCompact && titleCompact.indexOf(kwCompact) === 0)) return 0;
+  if (includesKeyword(channel.title, kw, kwCompact)) return 1;
+  if (includesKeyword(channel.tvgName, kw, kwCompact)) return 2;
+  if (includesKeyword(channel.group, kw, kwCompact)) return 4;
+  return 9;
+}
+
+function asSearchCard(card) {
+  card.mediaType = "other";
+  return card;
+}
+
 function withGuideSubtitle(card, hit) {
   var title = cleanProgramTitle(hit.program[2]);
   var clock = hhmm(hit.program[0]) + "-" + hhmm(hit.program[1]);
@@ -715,7 +730,7 @@ async function searchChannels(params) {
   if (!kw) return [];
   var kwCompact = kw.replace(/[\s\-_]+/g, "");
   var page = Math.max(1, Number(params.page) || 1);
-  var pageSize = 30;
+  var pageSize = 40;
 
   var endpoints = resolveEndpoints(params.serverUrl);
   var data = await fetchChannelsAndEpg(endpoints, false);
@@ -726,14 +741,19 @@ async function searchChannels(params) {
 
   for (var i = 0; i < data.channels.length; i++) {
     var ch = data.channels[i];
-    var nameHit = includesKeyword(ch.title, kw, kwCompact) || includesKeyword(ch.tvgName, kw, kwCompact) || includesKeyword(ch.group, kw, kwCompact);
+    var rank = channelSearchRank(ch, kw, kwCompact);
     var epgHash = resolveEpgHash(ch, data.epgNow.aliases);
     var programs = epgHash && data.epgNow.today ? (data.epgNow.today[epgHash] || []) : [];
     var guideHit = pickGuideHit(programs, kw, kwCompact, nowStr);
-    var card = buildChannelCard(ch, data.epgNow, params, pinnedMap, endpoints);
-    if (nameHit) channelHits.push(card);
+    var card = asSearchCard(buildChannelCard(ch, data.epgNow, params, pinnedMap, endpoints));
+    if (rank < 9) channelHits.push({ rank: rank, len: String(ch.title || "").length, card: card });
     else if (guideHit) programHits.push(withGuideSubtitle(card, guideHit));
   }
+
+  channelHits.sort(function(a, b) {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.len - b.len;
+  });
 
   programHits.sort(function(a, b) {
     function rank(item) {
@@ -745,7 +765,7 @@ async function searchChannels(params) {
   });
 
   var start = (page - 1) * pageSize;
-  return channelHits.concat(programHits).slice(start, start + pageSize);
+  return channelHits.map(function(hit) { return hit.card; }).concat(programHits).slice(start, start + pageSize);
 }
 
 async function loadChannelPrograms(serverBase, epgHash) {
