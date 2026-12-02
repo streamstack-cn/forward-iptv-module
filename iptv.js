@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   id: "streamstack.iptv",
   title: "电视直播",
-  version: "3.2.0",
+  version: "3.3.0",
   requiredVersion: "0.0.1",
   author: "StreamStack",
   site: "https://github.com/streamstack-cn/forward-iptv-module",
@@ -115,6 +115,7 @@ var WidgetMetadata = {
   search: {
     id: "search",
     title: "搜索频道与节目",
+    subtitle: "频道、分类，以及今日节目单中的节目",
     functionName: "searchChannels",
     params: [
       {
@@ -122,9 +123,10 @@ var WidgetMetadata = {
         title: "关键词",
         type: "input",
         placeholders: [
-          { title: "搜频道或当前节目", value: "4K" }
+          { title: "搜频道或今日节目", value: "新闻联播" }
         ]
-      }
+      },
+      { name: "page", title: "页码", type: "page" }
     ]
   }
 };
@@ -670,33 +672,80 @@ async function loadChannels(params) {
   });
 }
 
+function includesKeyword(text, kw, kwCompact) {
+  var raw = String(text || "").toLowerCase();
+  if (!raw) return false;
+  if (raw.indexOf(kw) !== -1) return true;
+  return Boolean(kwCompact && raw.replace(/[\s\-_]+/g, "").indexOf(kwCompact) !== -1);
+}
+
+function pickGuideHit(programs, kw, kwCompact, nowStr) {
+  var current = null;
+  var upcoming = null;
+  var past = null;
+  for (var i = 0; i < programs.length; i++) {
+    var program = programs[i];
+    if (!program || !program[2] || !includesKeyword(cleanProgramTitle(program[2]), kw, kwCompact)) continue;
+    if (nowStr >= program[0] && nowStr < program[1]) current = program;
+    else if (program[0] > nowStr) {
+      if (!upcoming || program[0] < upcoming[0]) upcoming = program;
+    } else if (!past || program[0] > past[0]) {
+      past = program;
+    }
+  }
+  if (current) return { program: current, state: "live" };
+  if (upcoming) return { program: upcoming, state: "next" };
+  if (past) return { program: past, state: "past" };
+  return null;
+}
+
+function withGuideSubtitle(card, hit) {
+  var title = cleanProgramTitle(hit.program[2]);
+  var clock = hhmm(hit.program[0]) + "-" + hhmm(hit.program[1]);
+  var line = (hit.state === "live" ? "正在播出：" : (hit.state === "next" ? "即将播出：" : "今日节目：")) + title;
+  card.subtitle = line;
+  card.description = line + " · " + clock;
+  card.durationText = clock;
+  return card;
+}
+
 async function searchChannels(params) {
   params = params || {};
   var kw = String(params.keyword || "").trim().toLowerCase();
   if (!kw) return [];
+  var kwCompact = kw.replace(/[\s\-_]+/g, "");
+  var page = Math.max(1, Number(params.page) || 1);
+  var pageSize = 30;
 
   var endpoints = resolveEndpoints(params.serverUrl);
   var data = await fetchChannelsAndEpg(endpoints, false);
   var pinnedMap = getPinnedMap();
   var nowStr = getCnDateParts(0).full;
+  var channelHits = [];
+  var programHits = [];
 
-  var matched = [];
   for (var i = 0; i < data.channels.length; i++) {
     var ch = data.channels[i];
+    var nameHit = includesKeyword(ch.title, kw, kwCompact) || includesKeyword(ch.tvgName, kw, kwCompact) || includesKeyword(ch.group, kw, kwCompact);
     var epgHash = resolveEpgHash(ch, data.epgNow.aliases);
-    var liveInfo = findCurrentAndNext(epgHash ? data.epgNow.today[epgHash] : null, nowStr);
-    var curProg = liveInfo.current ? String(liveInfo.current[2]).toLowerCase() : "";
-
-    if (
-      ch.title.toLowerCase().indexOf(kw) !== -1 ||
-      ch.tvgName.toLowerCase().indexOf(kw) !== -1 ||
-      ch.group.toLowerCase().indexOf(kw) !== -1 ||
-      curProg.indexOf(kw) !== -1
-    ) {
-      matched.push(buildChannelCard(ch, data.epgNow, params, pinnedMap, endpoints));
-    }
+    var programs = epgHash && data.epgNow.today ? (data.epgNow.today[epgHash] || []) : [];
+    var guideHit = pickGuideHit(programs, kw, kwCompact, nowStr);
+    var card = buildChannelCard(ch, data.epgNow, params, pinnedMap, endpoints);
+    if (nameHit) channelHits.push(card);
+    else if (guideHit) programHits.push(withGuideSubtitle(card, guideHit));
   }
-  return matched;
+
+  programHits.sort(function(a, b) {
+    function rank(item) {
+      if (item.subtitle.indexOf("正在播出：") === 0) return 0;
+      if (item.subtitle.indexOf("即将播出：") === 0) return 1;
+      return 2;
+    }
+    return rank(a) - rank(b);
+  });
+
+  var start = (page - 1) * pageSize;
+  return channelHits.concat(programHits).slice(start, start + pageSize);
 }
 
 async function loadChannelPrograms(serverBase, epgHash) {

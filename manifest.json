@@ -6,7 +6,7 @@
     {
       "id": "streamstack.iptv",
       "title": "电视直播",
-      "version": "3.2.0",
+      "version": "3.3.0",
       "requiredVersion": "0.0.1",
       "description": "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。",
       "author": "StreamStack",
