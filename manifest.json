@@ -6,19 +6,19 @@
     {
       "id": "streamstack.iptv",
       "title": "电视直播",
-      "version": "3.4.0",
+      "version": "3.5.0",
       "requiredVersion": "0.0.1",
-      "description": "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。",
+      "description": "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，支持频道与 3 天回看节目直达搜索。",
       "author": "StreamStack",
       "url": "https://raw.githubusercontent.com/streamstack-cn/forward-iptv-module/main/iptv.js",
       "i18n": {
         "en": {
           "电视直播": "Live TV",
-          "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。": "High-speed Live TV & Catchup module with native HLS streaming, 16:9 cards and live EPG guide."
+          "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，支持频道与 3 天回看节目直达搜索。": "High-speed Live TV & Catchup module with native HLS streaming and 3-day EPG program search."
         },
         "zh-Hant": {
           "电视直播": "電視直播",
-          "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，采用 16:9 横版卡片与实时节目导视。": "專網極速電視直播與時移回看模組，原生 HLS 穩定流封裝，採用 16:9 橫版卡片與即時節目導視。"
+          "专网极速电视直播与时移回看模块，原生 HLS 稳定流封装，支持频道与 3 天回看节目直达搜索。": "專網極速電視直播與時移回看模組，原生 HLS 穩定流封裝，支援頻道與 3 天回看節目直達搜尋。"
         }
       }
     }
